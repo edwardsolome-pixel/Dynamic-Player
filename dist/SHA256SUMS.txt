@@ -1,1 +1,1 @@
-cb01f1f82433e052548cf75c807de07c3a39d3fafda608dc0e745a17fedfb01d  DynamicPlayer-v0.1.0-win-x64.zip
+79eb0ceba9c0de5442635bc55aedeb93109b6763a92ba880a0af01e04120a047  DynamicPlayer-v0.1.0-win-x64.zip

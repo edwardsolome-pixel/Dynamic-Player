@@ -2040,14 +2040,6 @@ internal sealed class IslandForm : Form
                     g.DrawPath(pen, path);
                 }
             }
-            int blackAlpha = (int)Math.Round(34 * (1f - _darkMix));
-            if (blackAlpha > 0)
-            {
-                using (Pen pen = new Pen(Color.FromArgb(blackAlpha, 0, 0, 0), 1f))
-                {
-                    g.DrawPath(pen, path);
-                }
-            }
         }
         int innerAlpha = (int)Math.Round(26 * _darkMix);
         if (innerAlpha > 0)
@@ -2451,7 +2443,7 @@ internal sealed class IslandForm : Form
 
     private void DrawPlayButton(Graphics g, Rectangle bounds)
     {
-        float cx = bounds.X + bounds.Width / 2.0f;
+        float cx = bounds.X + bounds.Width / 2.0f + 4.0f;
         float cy = bounds.Y + bounds.Height / 2.0f;
         GraphicsState state = g.Save();
         g.TranslateTransform(cx, cy);
@@ -2673,8 +2665,8 @@ internal sealed class IslandForm : Form
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                float whiteMax = 58f * darkMix;
-                float blackMax = 128f * (1f - darkMix);
+                float whiteMax = 38f * darkMix;
+                float blackMax = 38f * (1f - darkMix);
                 for (int i = 1; i <= GlowMargin; i++)
                 {
                     double fall = 1.0 - (i - 1) / (double)GlowMargin;
