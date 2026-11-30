@@ -15,6 +15,7 @@
 - Covers are now drawn through an anti-aliased rounded path instead of a hard clip, removing the jagged edges.
 - The play triangle now has softly rounded corners, matching the previous/next buttons.
 - Removed the settings gear from the expanded control page; open settings from the tray menu or `settings.cmd`.
+- Autostart now repairs a stale `DynamicPlayer.vbs` in the Startup folder whose target executable no longer exists (for example after the app folder was moved or deleted), instead of failing at login with a Windows Script Host error.
 
 ## v0.1.0 — 2026-11-30
 

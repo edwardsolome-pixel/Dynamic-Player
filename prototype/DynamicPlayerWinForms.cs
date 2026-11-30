@@ -2572,13 +2572,13 @@ internal static class AppSettings
     {
         using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsPath, false))
         {
-            if (key == null)
+            if (key != null)
             {
-                return;
+                ShowTrackCard = ReadInt(key, "TrackCard", 1) != 0;
+                ShowBorder = ReadInt(key, "Border", 1) != 0;
             }
-            ShowTrackCard = ReadInt(key, "TrackCard", 1) != 0;
-            ShowBorder = ReadInt(key, "Border", 1) != 0;
         }
+        RepairAutoStart();
     }
 
     public static void Save()
@@ -2613,10 +2613,7 @@ internal static class AppSettings
                 Directory.CreateDirectory(folder);
             }
 
-            string script =
-                "Set shell = CreateObject(\"WScript.Shell\")\r\n" +
-                "shell.Run \"\"\"" + Application.ExecutablePath + "\"\"\", 0, False\r\n";
-            File.WriteAllText(file, script, Encoding.Unicode);
+            File.WriteAllText(file, BuildStartupScript(), Encoding.Unicode);
         }
         else if (File.Exists(file))
         {
@@ -2633,6 +2630,54 @@ internal static class AppSettings
                     run.DeleteValue(RunValue, false);
                 }
             }
+        }
+        catch
+        {
+        }
+    }
+
+    private static string BuildStartupScript()
+    {
+        return "Set shell = CreateObject(\"WScript.Shell\")\r\n" +
+               "shell.Run \"\"\"" + Application.ExecutablePath + "\"\"\", 0, False\r\n";
+    }
+
+    private static void RepairAutoStart()
+    {
+        try
+        {
+            string file = StartupFile;
+            if (!File.Exists(file))
+            {
+                return;
+            }
+
+            string expected = BuildStartupScript();
+            string current = File.ReadAllText(file, Encoding.Unicode);
+            if (string.Equals(current, expected, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // If autostart is on but the target executable no longer exists (the app
+            // was moved or an old copy was deleted), repoint it at the running copy.
+            const string marker = "\"\"\"";
+            int start = current.IndexOf(marker, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                start += marker.Length;
+                int end = current.IndexOf(marker, start, StringComparison.Ordinal);
+                if (end > start)
+                {
+                    string target = current.Substring(start, end - start);
+                    if (File.Exists(target))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            File.WriteAllText(file, expected, Encoding.Unicode);
         }
         catch
         {
