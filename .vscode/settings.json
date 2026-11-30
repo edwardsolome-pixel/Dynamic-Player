@@ -1,0 +1,6 @@
+{
+  "dotnet.projects.enableFileBasedPrograms": false,
+  "dotnet.projects.enableFileBasedProgramsWhenAmbiguous": false,
+  "dotnet.fileBasedApps.enableAutomaticDiscovery": false,
+  "dotnet.server.suppressMiscellaneousFilesToasts": true
+}

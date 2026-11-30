@@ -563,7 +563,7 @@ internal sealed class IslandForm : Form
         _showTimer.Start();
 
         _borderTimer = new Timer();
-        _borderTimer.Interval = 600;
+        _borderTimer.Interval = 400;
         _borderTimer.Tick += BorderTimerTick;
         _borderTimer.Start();
 
@@ -1042,7 +1042,7 @@ internal sealed class IslandForm : Form
     {
         if (_darkMix != _darkMixTarget)
         {
-            float step = 0.06f;
+            float step = 0.12f;
             if (_darkMix < _darkMixTarget)
             {
                 _darkMix = Math.Min(_darkMixTarget, _darkMix + step);
@@ -2666,7 +2666,7 @@ internal sealed class IslandForm : Form
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                float whiteMax = 20f * darkMix;
+                float whiteMax = 12f * darkMix;
                 float blackMax = 38f * (1f - darkMix);
                 for (int i = 1; i <= WhiteGlowMargin; i++)
                 {

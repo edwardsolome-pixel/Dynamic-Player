@@ -18,7 +18,7 @@
 - Autostart now repairs a stale `DynamicPlayer.vbs` in the Startup folder whose target executable no longer exists (for example after the app folder was moved or deleted), instead of failing at login with a Windows Script Host error.
 - Expanded play/pause/previous/next controls have slightly more spacing, and the expanded corners are rounder (26px).
 - On dark backgrounds the hairline is softer and a symmetric soft glow diffuses outward around the island; the dark-background sampler reads outside the glow so the halo cannot cause flicker.
-- The white halo is a very faint 4px falloff; the black halo spans 6px and fades to zero so it has no visible outer edge. Light backgrounds have no hairline; the halo/hairline crossfade over about 250ms when switching between light and dark (background detection runs every 600ms).
+- The white halo is a very faint 4px falloff; the black halo spans 6px and fades to zero so it has no visible outer edge. Light backgrounds have no hairline; the halo/hairline crossfade over about 130ms when switching between light and dark (background detection runs every 400ms).
 - The play triangle corners are rounder (3.4px radius) and the glyph is nudged 3px right for optical centering; the three playback buttons remain centered with equal spacing.
 
 ## v0.1.0 — 2026-11-30
