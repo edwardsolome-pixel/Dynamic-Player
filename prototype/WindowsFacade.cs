@@ -1,0 +1,20 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.Streams;
+
+[assembly: AssemblyVersion("255.255.255.255")]
+[assembly: TypeForwardedTo(typeof(IAsyncAction))]
+[assembly: TypeForwardedTo(typeof(IAsyncActionWithProgress<>))]
+[assembly: TypeForwardedTo(typeof(IAsyncOperation<>))]
+[assembly: TypeForwardedTo(typeof(IAsyncOperationWithProgress<,>))]
+[assembly: TypeForwardedTo(typeof(IAsyncInfo))]
+[assembly: TypeForwardedTo(typeof(IStorageFile))]
+[assembly: TypeForwardedTo(typeof(IStorageFolder))]
+[assembly: TypeForwardedTo(typeof(IInputStream))]
+[assembly: TypeForwardedTo(typeof(IOutputStream))]
+[assembly: TypeForwardedTo(typeof(IRandomAccessStream))]
+[assembly: TypeForwardedTo(typeof(IRandomAccessStreamWithContentType))]
+[assembly: TypeForwardedTo(typeof(IRandomAccessStreamReference))]
+[assembly: TypeForwardedTo(typeof(IBuffer))]

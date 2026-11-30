@@ -1,0 +1,22 @@
+:root {
+  --desktop-bg: #0b0d10;
+  --desktop-top: #151b24;
+  --island-bg: #0a0a0a;
+  --text: #ffffff;
+  --text-2: #8d8c92;
+  --track: #2c2c2e;
+  --fill: #e5e5ea;
+  --accent: #5b81cc;
+  --wave: #4d74c3;
+  --hairline: rgba(190, 190, 195, 0.43);
+
+  --font-ui: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+
+  --radius-idle: 12px;
+  --radius-compact: 16px;
+  --radius-expanded: 22px;
+  --radius-card: 24px;
+
+  /* 设计台里放大 2.5 倍；下面的尺寸/字号都是 1× 实际值 */
+  --zoom: 2.5;
+}

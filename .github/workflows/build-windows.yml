@@ -1,0 +1,84 @@
+name: Build Windows portable
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build with the Windows .NET Framework compiler
+        shell: cmd
+        run: |
+          set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+          set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
+          set WINMD=%WINDIR%\System32\WinMetadata
+
+          "%CSC%" /nologo /target:library /out:prototype\Windows.dll ^
+            /reference:"%FW%\System.Runtime.dll" ^
+            /reference:"%WINMD%\Windows.Foundation.winmd" ^
+            /reference:"%WINMD%\Windows.Storage.winmd" ^
+            prototype\WindowsFacade.cs
+          if errorlevel 1 exit /b 1
+
+          "%CSC%" /nologo /target:exe /out:prototype\DynamicPlayer.exe ^
+            /reference:"%FW%\System.dll" ^
+            /reference:"%FW%\System.Core.dll" ^
+            /reference:"%FW%\System.Drawing.dll" ^
+            /reference:"%FW%\System.Windows.Forms.dll" ^
+            /reference:"%FW%\System.Runtime.dll" ^
+            /reference:"%FW%\System.Runtime.WindowsRuntime.dll" ^
+            /reference:prototype\Windows.dll ^
+            /reference:"%WINMD%\Windows.Foundation.winmd" ^
+            /reference:"%WINMD%\Windows.Media.winmd" ^
+            /reference:"%WINMD%\Windows.Storage.winmd" ^
+            /win32icon:assets\app.ico ^
+            prototype\DynamicPlayerWinForms.cs
+          if errorlevel 1 exit /b 1
+
+      - name: Package portable release
+        shell: pwsh
+        run: |
+          $stage = "stage/DynamicPlayer"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item prototype/DynamicPlayer.exe $stage
+          Copy-Item prototype/Windows.dll $stage
+          Copy-Item prototype/run.cmd $stage
+          Copy-Item prototype/run.vbs $stage
+          Copy-Item prototype/run-debug.cmd $stage
+          Copy-Item prototype/settings.cmd $stage
+          Copy-Item prototype/settings.vbs $stage
+          Copy-Item prototype/使用说明.txt $stage
+          Copy-Item README.md $stage
+          Copy-Item LICENSE $stage
+          Copy-Item THIRD-PARTY-NOTICES.md $stage
+
+          New-Item -ItemType Directory -Path "$stage/screenshots" -Force | Out-Null
+          Copy-Item screenshots/*.png "$stage/screenshots"
+          New-Item -ItemType Directory -Path "$stage/assets" -Force | Out-Null
+          Copy-Item assets/logo-256.png "$stage/assets"
+
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath dist/DynamicPlayer-win-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynamicPlayer-win-x64
+          path: dist/DynamicPlayer-win-x64.zip
+
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/DynamicPlayer-win-x64.zip
+          body_path: RELEASE_NOTES.md

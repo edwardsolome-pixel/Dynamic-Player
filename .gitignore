@@ -1,0 +1,23 @@
+# Build outputs
+prototype/DynamicPlayer.exe
+prototype/DynamicPlayerWinForms.exe
+prototype/DynamicPlayerWinFormsDebug.exe
+prototype/DynamicPlayerWinFormsDebug2.exe
+prototype/Windows.dll
+prototype/*.pdb
+prototype/*.log
+
+# Packaged staging folder (the zip itself is tracked)
+dist/DynamicPlayer-v0.1.0-win-x64/
+
+# Debug captures / experiments
+prototype/screenshots/anim-*.png
+prototype/screenshots/fade-*.png
+prototype/screenshots/edge-zoom.png
+prototype/screenshots/marquee-later.png
+prototype/screenshots/tray-area.png
+prototype/screenshots/tray-balloon.png
+
+# OS junk
+.DS_Store
+Thumbs.db

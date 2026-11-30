@@ -1,0 +1,356 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(900px 520px at 50% 0%, var(--desktop-top) 0%, var(--desktop-bg) 56%, #07080a 100%);
+  color: var(--text);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
+.viewport {
+  width: 500px;
+  height: 300px;
+  margin-top: 8px;
+  transform: scale(var(--zoom));
+  transform-origin: top center;
+}
+
+.stage {
+  width: 500px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.island {
+  position: relative;
+  overflow: hidden;
+  background: var(--island-bg);
+  border: 1px solid var(--hairline);
+  color: var(--text);
+}
+
+.island.idle {
+  width: 72px;
+  height: 24px;
+  border-radius: var(--radius-idle);
+}
+
+.island.compact {
+  width: 200px;
+  height: 32px;
+  border-radius: var(--radius-compact);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.cover {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  background: linear-gradient(145deg, #7a9be2 0%, #5b81cc 52%, #3a5aa3 100%);
+}
+
+.compact .cover {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.progress {
+  flex: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  height: 100%;
+  width: 72%;
+  border-radius: 1px;
+  background: var(--fill);
+}
+
+.wave {
+  flex: none;
+  width: 20px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wave span {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--wave);
+}
+
+.wave span:nth-child(1) { height: 5px; }
+.wave span:nth-child(2) { height: 11px; }
+.wave span:nth-child(3) { height: 14px; }
+.wave span:nth-child(4) { height: 8px; }
+.wave span:nth-child(5) { height: 4px; }
+
+.island.expanded {
+  width: 300px;
+  height: 150px;
+  border-radius: var(--radius-expanded);
+  padding: 12px 12px 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.expanded .top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.expanded .cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  font-size: 28px;
+}
+
+.expanded .meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.expanded .title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expanded .artist {
+  overflow: hidden;
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expanded .progress-row {
+  display: grid;
+  grid-template-columns: 34px 1fr 38px;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.time {
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.time.end {
+  text-align: right;
+}
+
+.expanded .controls {
+  display: flex;
+  justify-content: center;
+  gap: 0;
+  margin-top: 6px;
+}
+
+.settings-gear {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(225, 225, 232, 0.65);
+  font: 16px/1 var(--font-ui);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.settings-gear:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.icon-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.09s ease;
+}
+
+.icon-button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.icon-button:active {
+  background: rgba(255, 255, 255, 0.14);
+  transform: scale(0.96);
+}
+
+.icon-button svg {
+  display: block;
+  width: 34px;
+  height: 22px;
+  fill: currentColor;
+}
+
+/* From Uiverse.io by bbaginuk - https://uiverse.io/bbaginuk/tame-snake-32
+   MIT License, Copyright (c) catraco (Catraco), bbaginuk */
+.expanded .controls .icon-button.skip svg {
+  width: 24px;
+  height: 18px;
+}
+
+.dp-play-toggle {
+  --color: #ffffff;
+  --size: 22px;
+  position: relative;
+  font-size: var(--size);
+  user-select: none;
+  fill: var(--color);
+}
+
+.dp-play-toggle svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: auto;
+  height: 1em;
+  fill: var(--color);
+  animation: dp-fill 0.3s;
+}
+
+.dp-play-toggle .dp-pause {
+  display: none;
+}
+
+.dp-play-toggle input:checked ~ .dp-play {
+  display: none;
+}
+
+.dp-play-toggle input:checked ~ .dp-pause {
+  display: block;
+}
+
+.dp-play-toggle input {
+  position: absolute;
+  opacity: 0;
+  cursor: pointer;
+  height: 0;
+  width: 0;
+}
+
+@keyframes dp-fill {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+
+  50% {
+    transform: scale(1.1);
+  }
+}
+
+.island.card {
+  width: 236px;
+  height: 270px;
+  border-radius: var(--radius-card);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.card .cover {
+  width: 160px;
+  height: 160px;
+  border-radius: 28px;
+  font-size: 72px;
+}
+
+.card .title {
+  max-width: 208px;
+  margin-top: 24px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .artist {
+  max-width: 208px;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state-label {
+  position: fixed;
+  left: 16px;
+  bottom: 14px;
+  margin: 0;
+  color: #69707a;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+
+.state-label strong {
+  color: #aab1bb;
+  font-weight: 600;
+}

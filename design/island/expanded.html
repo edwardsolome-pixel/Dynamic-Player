@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>Expanded · Dynamic Player</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="island.css">
+</head>
+<body>
+  <div class="viewport">
+    <main class="stage">
+      <section class="island expanded" aria-label="展开的音乐控制台">
+        <div class="top">
+          <div class="cover" aria-hidden="true">73</div>
+          <div class="meta">
+            <div class="title">Royal Flush</div>
+            <div class="artist">909 Boyz</div>
+          </div>
+          <div class="wave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+
+        <div class="progress-row">
+          <span class="time">0:43</span>
+          <div class="progress" aria-hidden="true"><i style="width:72%"></i></div>
+          <span class="time end">-4:17</span>
+        </div>
+
+        <div class="controls">
+          <button class="icon-button skip" type="button" aria-label="上一首">
+            <svg viewBox="0 0 24 18" aria-hidden="true">
+              <path d="M1.7 7.61 L9.3 1.39 Q11 0 11 2.2 L11 15.8 Q11 18 9.3 16.61 L1.7 10.39 Q0 9 1.7 7.61 Z M14.7 7.61 L22.3 1.39 Q24 0 24 2.2 L24 15.8 Q24 18 22.3 16.61 L14.7 10.39 Q13 9 14.7 7.61 Z"/>
+            </svg>
+          </button>
+          <!-- From Uiverse.io by bbaginuk - https://uiverse.io/bbaginuk/tame-snake-32
+               MIT License, Copyright (c) catraco (Catraco), bbaginuk -->
+          <label class="icon-button dp-play-toggle">
+            <input checked="checked" type="checkbox" aria-label="播放 / 暂停">
+            <svg viewBox="0 0 34 22" height="1em" xmlns="http://www.w3.org/2000/svg" class="dp-play" aria-hidden="true">
+              <path d="M6 0 L28 11 L6 22 Z"/>
+            </svg>
+            <svg viewBox="0 0 34 22" height="1em" xmlns="http://www.w3.org/2000/svg" class="dp-pause" aria-hidden="true">
+              <rect x="5" y="0" width="9" height="22" rx="2"/>
+              <rect x="20" y="0" width="9" height="22" rx="2"/>
+            </svg>
+          </label>
+          <button class="icon-button skip" type="button" aria-label="下一首">
+            <svg viewBox="0 0 24 18" aria-hidden="true">
+              <path d="M1.7 1.39 L9.3 7.61 Q11 9 9.3 10.39 L1.7 16.61 Q0 18 0 15.8 L0 2.2 Q0 0 1.7 1.39 Z M14.7 1.39 L22.3 7.61 Q24 9 22.3 10.39 L14.7 16.61 Q13 18 13 15.8 L13 2.2 Q13 0 14.7 1.39 Z"/>
+            </svg>
+          </button>
+        </div>
+
+        <button class="settings-gear" type="button" aria-label="设置">&#9881;</button>
+      </section>
+    </main>
+  </div>
+  <p class="state-label"><strong>Expanded</strong> · 300×150 · 2.5× 预览（数值为实际尺寸）</p>
+</body>
+</html>
