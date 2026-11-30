@@ -16,6 +16,8 @@
 - The play triangle now has softly rounded corners, matching the previous/next buttons.
 - Removed the settings gear from the expanded control page; open settings from the tray menu or `settings.cmd`.
 - Autostart now repairs a stale `DynamicPlayer.vbs` in the Startup folder whose target executable no longer exists (for example after the app folder was moved or deleted), instead of failing at login with a Windows Script Host error.
+- Expanded play/pause/previous/next controls have slightly more spacing, and the expanded corners are rounder (26px).
+- On dark backgrounds the hairline is softer and a symmetric soft glow diffuses outward around the island; the dark-background sampler reads outside the glow so the halo cannot cause flicker.
 
 ## v0.1.0 — 2026-11-30
 

@@ -487,6 +487,7 @@ internal sealed class IslandForm : Form
     private DateTime _controlsFadeStart = DateTime.MinValue;
     private DateTime _marqueeStart = DateTime.UtcNow;
     private ClickCatcher _clickCatcher;
+    private GlowForm _glow;
     private readonly Timer _catcherTimer;
     private Bitmap _surface;
     private IslandView _transitionFrom;
@@ -621,6 +622,12 @@ internal sealed class IslandForm : Form
             _clickCatcher.Dispose();
             _clickCatcher = null;
         }
+        if (_glow != null)
+        {
+            _glow.Hide();
+            _glow.Dispose();
+            _glow = null;
+        }
         if (_settingsForm != null)
         {
             _settingsForm.Close();
@@ -700,12 +707,17 @@ internal sealed class IslandForm : Form
         if (Visible)
         {
             Hide();
+            if (_glow != null)
+            {
+                _glow.Hide();
+            }
         }
         else
         {
             Show();
             SetTopmost();
             ShowWindow(Handle, 4);
+            UpdateGlow();
         }
     }
 
@@ -776,6 +788,7 @@ internal sealed class IslandForm : Form
             SetView(_cardReturnView);
         }
         Invalidate();
+        UpdateGlow();
     }
 
     private void ApplyNoActivate()
@@ -831,6 +844,7 @@ internal sealed class IslandForm : Form
 
         _darkBackground = DetectDarkBackground();
         Invalidate();
+        UpdateGlow();
         Log("Force show");
         if (!_trayTipShown && _tray != null)
         {
@@ -848,6 +862,7 @@ internal sealed class IslandForm : Form
         {
             _darkBackground = dark;
             Invalidate();
+            UpdateGlow();
         }
     }
 
@@ -928,10 +943,10 @@ internal sealed class IslandForm : Form
         {
             int count = 0;
             int sum = 0;
-            sum += SampleStrip(Left - 2, Top - 3, Width + 4, 2, ref count);
-            sum += SampleStrip(Left - 2, Top + Height + 1, Width + 4, 2, ref count);
-            sum += SampleStrip(Left - 3, Top, 2, Height, ref count);
-            sum += SampleStrip(Left + Width + 1, Top, 2, Height, ref count);
+            // Sample outside the soft glow margin so the glow does not bias the result.
+            sum += SampleStrip(Left - 18, Top, 2, Height, ref count);
+            sum += SampleStrip(Left + Width + 16, Top, 2, Height, ref count);
+            sum += SampleStrip(Left, Top + Height + 16, Width, 2, ref count);
             if (count <= 0)
             {
                 return false;
@@ -1095,6 +1110,38 @@ internal sealed class IslandForm : Form
         UpdateRegion();
         Invalidate();
         RenderLayered();
+        UpdateGlow();
+    }
+
+    private void UpdateGlow()
+    {
+        bool show = Visible && _darkBackground && AppSettings.ShowBorder && IsHandleCreated;
+        if (!show)
+        {
+            if (_glow != null && _glow.Visible)
+            {
+                _glow.Hide();
+            }
+            return;
+        }
+
+        if (_glow == null)
+        {
+            _glow = new GlowForm();
+        }
+
+        int margin = GlowForm.GlowMargin;
+        Rectangle bounds = new Rectangle(
+            Left - margin,
+            Top - margin,
+            Width + margin * 2,
+            Height + margin * 2);
+        _glow.SetGlow(bounds, Width, Height, GetRadius(), true);
+        if (!_glow.Visible)
+        {
+            _glow.Show();
+            SetTopmost();
+        }
     }
 
     private void UpdateRegion()
@@ -1591,7 +1638,7 @@ internal sealed class IslandForm : Form
         }
         int center = Width / 2;
         int buttonY = 94;
-        if (new Rectangle(center - 66, buttonY, 44, 44).Contains(point))
+        if (new Rectangle(center - 72, buttonY, 44, 44).Contains(point))
         {
             return 1;
         }
@@ -1599,7 +1646,7 @@ internal sealed class IslandForm : Form
         {
             return 2;
         }
-        if (new Rectangle(center + 22, buttonY, 44, 44).Contains(point))
+        if (new Rectangle(center + 28, buttonY, 44, 44).Contains(point))
         {
             return 3;
         }
@@ -1782,7 +1829,7 @@ internal sealed class IslandForm : Form
         float radius = height / 2.0f;
         if (view == IslandView.Expanded)
         {
-            radius = 22.0f;
+            radius = 26.0f;
         }
         else if (view == IslandView.TrackChange)
         {
@@ -1964,10 +2011,21 @@ internal sealed class IslandForm : Form
         {
             return;
         }
-        using (GraphicsPath path = RoundedPath(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Math.Max(0f, GetRadius() - 0.5f)))
-        using (Pen pen = new Pen(_darkBackground ? Color.FromArgb(110, 190, 190, 195) : Color.FromArgb(24, 255, 255, 255), 1f))
+        float radius = GetRadius();
+        Color lineColor = _darkBackground ? Color.FromArgb(190, 196, 208) : Color.FromArgb(255, 255, 255);
+        int lineAlpha = _darkBackground ? 82 : 24;
+        using (GraphicsPath path = RoundedPath(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Math.Max(0f, radius - 0.5f)))
+        using (Pen pen = new Pen(Color.FromArgb(lineAlpha, lineColor), 1f))
         {
             g.DrawPath(pen, path);
+        }
+        if (_darkBackground)
+        {
+            using (GraphicsPath inner = RoundedPath(new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), Math.Max(0f, radius - 1.5f)))
+            using (Pen pen = new Pen(Color.FromArgb(26, 220, 226, 238), 2f))
+            {
+                g.DrawPath(pen, inner);
+            }
         }
     }
 
@@ -2051,9 +2109,9 @@ internal sealed class IslandForm : Form
 
         int center = w / 2;
         int buttonY = 94;
-        Rectangle prevRect = new Rectangle(center - 66, buttonY, 44, 44);
+        Rectangle prevRect = new Rectangle(center - 72, buttonY, 44, 44);
         Rectangle playRect = new Rectangle(center - 22, buttonY, 44, 44);
-        Rectangle nextRect = new Rectangle(center + 22, buttonY, 44, 44);
+        Rectangle nextRect = new Rectangle(center + 28, buttonY, 44, 44);
 
         DrawButtonHover(g, prevRect, 1);
         DrawButtonHover(g, playRect, 2);
@@ -2525,6 +2583,121 @@ internal sealed class IslandForm : Form
         path.AddArc(arc, 90, 90);
         path.CloseFigure();
         return path;
+    }
+
+    private sealed class GlowForm : Form
+    {
+        public const int GlowMargin = 12;
+        private Bitmap _surface;
+
+        public GlowForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000   // WS_EX_LAYERED
+                            | 0x00000020   // WS_EX_TRANSPARENT
+                            | 0x08000000   // WS_EX_NOACTIVATE
+                            | 0x00000080;  // WS_EX_TOOLWINDOW
+                return cp;
+            }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+        }
+
+        public void SetGlow(Rectangle bounds, int pillWidth, int pillHeight, float radius, bool dark)
+        {
+            Bounds = bounds;
+            int width = bounds.Width;
+            int height = bounds.Height;
+            if (_surface == null || _surface.Width != width || _surface.Height != height)
+            {
+                if (_surface != null)
+                {
+                    _surface.Dispose();
+                }
+                _surface = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            }
+
+            using (Graphics g = Graphics.FromImage(_surface))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int maxAlpha = dark ? 58 : 18;
+                Color glowColor = dark ? Color.FromArgb(205, 212, 226) : Color.FromArgb(255, 255, 255);
+                for (int i = 1; i <= GlowMargin; i++)
+                {
+                    double t = (i - 1) / (double)Math.Max(1, GlowMargin - 1);
+                    int alpha = (int)(maxAlpha * (1.0 - t) * (1.0 - t));
+                    if (alpha <= 0)
+                    {
+                        continue;
+                    }
+                    RectangleF rect = new RectangleF(
+                        GlowMargin - i,
+                        GlowMargin - i,
+                        pillWidth + i * 2,
+                        pillHeight + i * 2);
+                    using (GraphicsPath path = IslandForm.RoundedPath(rect, radius + i))
+                    using (Pen pen = new Pen(Color.FromArgb(alpha, glowColor), 1.4f))
+                    {
+                        g.DrawPath(pen, path);
+                    }
+                }
+            }
+
+            IntPtr screenDc = IslandForm.GetDC(IntPtr.Zero);
+            IntPtr memDc = IslandForm.CreateCompatibleDC(screenDc);
+            IntPtr hBitmap = _surface.GetHbitmap(Color.FromArgb(0));
+            IntPtr oldBitmap = IslandForm.SelectObject(memDc, hBitmap);
+            IslandForm.SIZE size = new IslandForm.SIZE();
+            size.cx = width;
+            size.cy = height;
+            IslandForm.POINT src = new IslandForm.POINT();
+            IslandForm.POINT dst = new IslandForm.POINT();
+            dst.X = Left;
+            dst.Y = Top;
+            IslandForm.BLENDFUNCTION blend = new IslandForm.BLENDFUNCTION();
+            blend.BlendOp = 0;
+            blend.BlendFlags = 0;
+            blend.SourceConstantAlpha = 255;
+            blend.AlphaFormat = 1;
+            IslandForm.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size,
+                memDc, ref src, 0, ref blend, 2);
+            IslandForm.SelectObject(memDc, oldBitmap);
+            IslandForm.DeleteObject(hBitmap);
+            IslandForm.DeleteDC(memDc);
+            IslandForm.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _surface != null)
+            {
+                _surface.Dispose();
+                _surface = null;
+            }
+            base.Dispose(disposing);
+        }
     }
 }
 
