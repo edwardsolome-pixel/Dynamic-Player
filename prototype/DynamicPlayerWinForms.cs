@@ -473,6 +473,8 @@ internal sealed class IslandForm : Form
 
     private bool _blockClick;
     private bool _darkBackground;
+    private float _darkMix;
+    private float _darkMixTarget;
     private int _hoverButton;
     private int _pressedButton;
 
@@ -561,7 +563,7 @@ internal sealed class IslandForm : Form
         _showTimer.Start();
 
         _borderTimer = new Timer();
-        _borderTimer.Interval = 2000;
+        _borderTimer.Interval = 600;
         _borderTimer.Tick += BorderTimerTick;
         _borderTimer.Start();
 
@@ -843,6 +845,8 @@ internal sealed class IslandForm : Form
         SetTopmost();
 
         _darkBackground = DetectDarkBackground();
+        _darkMix = _darkBackground ? 1f : 0f;
+        _darkMixTarget = _darkMix;
         Invalidate();
         UpdateGlow();
         Log("Force show");
@@ -861,8 +865,7 @@ internal sealed class IslandForm : Form
         if (dark != _darkBackground)
         {
             _darkBackground = dark;
-            Invalidate();
-            UpdateGlow();
+            _darkMixTarget = dark ? 1f : 0f;
         }
     }
 
@@ -1037,6 +1040,21 @@ internal sealed class IslandForm : Form
 
     private void UiTimerTick(object sender, EventArgs e)
     {
+        if (_darkMix != _darkMixTarget)
+        {
+            float step = 0.06f;
+            if (_darkMix < _darkMixTarget)
+            {
+                _darkMix = Math.Min(_darkMixTarget, _darkMix + step);
+            }
+            else
+            {
+                _darkMix = Math.Max(_darkMixTarget, _darkMix - step);
+            }
+            Invalidate();
+            UpdateGlow();
+        }
+
         if (_animating)
         {
             double t = (DateTime.UtcNow - _animStart).TotalMilliseconds / 360.0;
@@ -1115,7 +1133,7 @@ internal sealed class IslandForm : Form
 
     private void UpdateGlow()
     {
-        bool show = Visible && _darkBackground && AppSettings.ShowBorder && IsHandleCreated;
+        bool show = Visible && AppSettings.ShowBorder && IsHandleCreated;
         if (!show)
         {
             if (_glow != null && _glow.Visible)
@@ -1136,7 +1154,7 @@ internal sealed class IslandForm : Form
             Top - margin,
             Width + margin * 2,
             Height + margin * 2);
-        _glow.SetGlow(bounds, Width, Height, GetRadius(), true);
+        _glow.SetGlow(bounds, Width, Height, GetRadius(), _darkMix);
         if (!_glow.Visible)
         {
             _glow.Show();
@@ -2012,17 +2030,30 @@ internal sealed class IslandForm : Form
             return;
         }
         float radius = GetRadius();
-        Color lineColor = _darkBackground ? Color.FromArgb(190, 196, 208) : Color.FromArgb(255, 255, 255);
-        int lineAlpha = _darkBackground ? 82 : 24;
         using (GraphicsPath path = RoundedPath(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Math.Max(0f, radius - 0.5f)))
-        using (Pen pen = new Pen(Color.FromArgb(lineAlpha, lineColor), 1f))
         {
-            g.DrawPath(pen, path);
+            int whiteAlpha = (int)Math.Round(82 * _darkMix);
+            if (whiteAlpha > 0)
+            {
+                using (Pen pen = new Pen(Color.FromArgb(whiteAlpha, 190, 196, 208), 1f))
+                {
+                    g.DrawPath(pen, path);
+                }
+            }
+            int blackAlpha = (int)Math.Round(34 * (1f - _darkMix));
+            if (blackAlpha > 0)
+            {
+                using (Pen pen = new Pen(Color.FromArgb(blackAlpha, 0, 0, 0), 1f))
+                {
+                    g.DrawPath(pen, path);
+                }
+            }
         }
-        if (_darkBackground)
+        int innerAlpha = (int)Math.Round(26 * _darkMix);
+        if (innerAlpha > 0)
         {
             using (GraphicsPath inner = RoundedPath(new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), Math.Max(0f, radius - 1.5f)))
-            using (Pen pen = new Pen(Color.FromArgb(26, 220, 226, 238), 2f))
+            using (Pen pen = new Pen(Color.FromArgb(innerAlpha, 220, 226, 238), 2f))
             {
                 g.DrawPath(pen, inner);
             }
@@ -2433,7 +2464,7 @@ internal sealed class IslandForm : Form
             new PointF(cx - 11, cy + 11)
         };
         using (SolidBrush brush = new SolidBrush(Color.FromArgb((int)(_iconAlpha * _controlsAlpha), 255, 255, 255)))
-        using (GraphicsPath path = RoundedTrianglePath(points, 2.2f))
+        using (GraphicsPath path = RoundedTrianglePath(points, 3.4f))
         {
             g.FillPath(brush, path);
         }
@@ -2587,7 +2618,7 @@ internal sealed class IslandForm : Form
 
     private sealed class GlowForm : Form
     {
-        public const int GlowMargin = 12;
+        public const int GlowMargin = 3;
         private Bitmap _surface;
 
         public GlowForm()
@@ -2624,7 +2655,7 @@ internal sealed class IslandForm : Form
         {
         }
 
-        public void SetGlow(Rectangle bounds, int pillWidth, int pillHeight, float radius, bool dark)
+        public void SetGlow(Rectangle bounds, int pillWidth, int pillHeight, float radius, float darkMix)
         {
             Bounds = bounds;
             int width = bounds.Width;
@@ -2642,25 +2673,34 @@ internal sealed class IslandForm : Form
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                int maxAlpha = dark ? 58 : 18;
-                Color glowColor = dark ? Color.FromArgb(205, 212, 226) : Color.FromArgb(255, 255, 255);
+                float whiteMax = 58f * darkMix;
+                float blackMax = 128f * (1f - darkMix);
                 for (int i = 1; i <= GlowMargin; i++)
                 {
-                    double t = (i - 1) / (double)Math.Max(1, GlowMargin - 1);
-                    int alpha = (int)(maxAlpha * (1.0 - t) * (1.0 - t));
-                    if (alpha <= 0)
-                    {
-                        continue;
-                    }
+                    double fall = 1.0 - (i - 1) / (double)GlowMargin;
+                    int whiteAlpha = (int)(whiteMax * fall);
+                    int blackAlpha = (int)(blackMax * fall);
                     RectangleF rect = new RectangleF(
                         GlowMargin - i,
                         GlowMargin - i,
                         pillWidth + i * 2,
                         pillHeight + i * 2);
                     using (GraphicsPath path = IslandForm.RoundedPath(rect, radius + i))
-                    using (Pen pen = new Pen(Color.FromArgb(alpha, glowColor), 1.4f))
                     {
-                        g.DrawPath(pen, path);
+                        if (whiteAlpha > 0)
+                        {
+                            using (Pen pen = new Pen(Color.FromArgb(whiteAlpha, 205, 212, 226), 1.4f))
+                            {
+                                g.DrawPath(pen, path);
+                            }
+                        }
+                        if (blackAlpha > 0)
+                        {
+                            using (Pen pen = new Pen(Color.FromArgb(blackAlpha, 0, 0, 0), 1.4f))
+                            {
+                                g.DrawPath(pen, path);
+                            }
+                        }
                     }
                 }
             }
