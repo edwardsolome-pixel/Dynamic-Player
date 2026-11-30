@@ -30,7 +30,7 @@ jobs:
             prototype\WindowsFacade.cs
           if errorlevel 1 exit /b 1
 
-          "%CSC%" /nologo /target:exe /out:prototype\DynamicPlayer.exe ^
+          "%CSC%" /nologo /target:winexe /out:prototype\DynamicPlayer.exe ^
             /reference:"%FW%\System.dll" ^
             /reference:"%FW%\System.Core.dll" ^
             /reference:"%FW%\System.Drawing.dll" ^

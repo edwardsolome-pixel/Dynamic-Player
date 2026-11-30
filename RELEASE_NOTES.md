@@ -5,7 +5,7 @@ A tiny portable Dynamic Island for Windows that follows your music.
 ## Download
 
 - Asset: `DynamicPlayer-v0.1.0-win-x64.zip`
-- Extract it anywhere and run `run.cmd`.
+- Extract it anywhere and double-click `DynamicPlayer.exe`.
 - No installer, no Start Menu shortcut, no background service.
 
 ## Highlights
@@ -13,7 +13,7 @@ A tiny portable Dynamic Island for Windows that follows your music.
 - SMTC media monitoring with album art, title, artist and timeline.
 - Four-state island: compact, expanded, idle and track-change card.
 - Horizontal cover flip and a fade-through-black expand/collapse transition.
-- Previous / play-pause / next controls with a settings gear.
+- Previous / play-pause / next controls.
 - Settings: track-change card, dark-background hairline, start with Windows.
 - Single instance; low-footprint WinForms app.
 - New app/tray icon and GitHub banner.
@@ -28,7 +28,7 @@ A tiny portable Dynamic Island for Windows that follows your music.
 
 Right-click the black/white waveform tray icon for **Settings…** and **Exit**.
 Double-click to show/hide. If Windows hides the icon, use the `^` chevron or
-`settings.cmd`; the expanded control page also has a settings gear.
+`settings.cmd`.
 
 ## Known limitations
 

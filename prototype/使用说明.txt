@@ -1,13 +1,17 @@
 Dynamic Player v0.1.0 便携版（不是安装包，没有开始菜单）
 
 1. 解压到一个可写目录（路径可以含中文）。
-2. 双击 run.cmd 启动，控制台会隐藏；屏幕顶部出现小胶囊。
+2. 双击 DynamicPlayer.exe 启动（这是普通窗口程序，不会再弹控制台）；
+   屏幕顶部出现小胶囊。
 3. 托盘图标在右下角通知区，Windows 可能把它折叠到 ^ 里；图标是黑底白波形。
    右键托盘图标 → 设置… 或 退出；双击托盘图标 → 显示/隐藏。
-4. 如果找不到托盘，直接双击 settings.cmd 打开设置；
-   运行后展开控制页，右上角也有一个齿轮可以直接打开设置。
+   紧凑态进度条只做显示；展开控制页会显示已播/剩余时间，并在播放器允许外部跳转时支持拖动。
+   网易云音乐不向 Windows 提供时长/进度（时间轴全为 0），进度条会显示不确定态，无法拖动；
+   可安装 BetterNCM + InfLink-rs 插件让它补齐 SMTC 时间轴。
+   Apple Music 能显示时间，但可能忽略外部跳转请求（日志里会记录 Seek verify 回读值）。
+4. 如果找不到托盘，直接双击 settings.cmd 打开设置。
    设置里的“开机自启”写入当前用户的 Startup 文件夹（DynamicPlayer.vbs），不写 Run 键；
-   如果系统策略也不允许写 Startup，会提示你把 run.cmd 的快捷方式手动放进 shell:startup。
+   如果系统策略也不允许写 Startup，会提示你把 DynamicPlayer.exe 的快捷方式手动放进 shell:startup。
 5. Windows 11 想固定托盘：任务栏设置 → 其他系统托盘图标 → Dynamic Player → 打开。
 6. 退出：托盘菜单 → 退出，或在任务管理器结束 DynamicPlayer.exe。
 7. Windows「设置 → 应用」里不会有 Dynamic Player，因为这是便携 exe，不是安装包；
@@ -15,11 +19,11 @@ Dynamic Player v0.1.0 便携版（不是安装包，没有开始菜单）
 8. 需要 .NET Framework 4.8（Windows 10/11 自带）。
 
 文件说明：
-- DynamicPlayer.exe：主程序（已嵌入图标）
+- DynamicPlayer.exe：主程序（已嵌入图标，双击即可运行）
 - Windows.dll：WinRT facade，必须和 exe 放在一起
-- run.cmd / run.vbs：隐藏控制台启动
 - settings.cmd / settings.vbs：单独打开设置
-- run-debug.cmd：可见控制台启动（排查问题用）
+- run.cmd / run.vbs：旧版启动脚本（保留兼容，可不用）
+- run-debug.cmd：启动后显示日志路径（排查问题用）
 - README.md：项目说明
 - LICENSE / THIRD-PARTY-NOTICES.md：许可证与第三方鸣谢
 

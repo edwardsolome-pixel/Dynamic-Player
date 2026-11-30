@@ -18,6 +18,13 @@ prototype/screenshots/marquee-later.png
 prototype/screenshots/tray-area.png
 prototype/screenshots/tray-balloon.png
 
+# Local convenience shortcuts (absolute paths)
+*.lnk
+
+# Runtime logs / local git bundles
+*.log
+*.bundle
+
 # OS junk
 .DS_Store
 Thumbs.db

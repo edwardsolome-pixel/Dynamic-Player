@@ -16,7 +16,7 @@ if not exist "%DIR%Windows.dll" (
 )
 
 echo Building DynamicPlayer.exe...
-"%CSC%" /nologo /target:exe /out:"%DIR%DynamicPlayer.exe" ^
+"%CSC%" /nologo /target:winexe /out:"%DIR%DynamicPlayer.exe" ^
   /reference:"%FW%\System.dll" ^
   /reference:"%FW%\System.Core.dll" ^
   /reference:"%FW%\System.Drawing.dll" ^

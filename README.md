@@ -17,7 +17,7 @@
 
 Dynamic Player is a portable Windows widget that reads the current media session through SMTC (System Media Transport Controls) and shows it as a small, always-on-top dynamic island. It also controls play/pause, previous and next, and shows a track-change card with the album art.
 
-This is the **C# WinForms** release. It is **portable**: there is **no installer and no Start Menu shortcut**. Extract the zip, run `run.cmd`, and use the island and the tray menu.
+This is the **C# WinForms** release. It is **portable**: there is **no installer and no Start Menu shortcut**. Extract the zip, double-click `DynamicPlayer.exe`, and use the island and the tray menu.
 
 ## Features
 
@@ -25,7 +25,7 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 - Album art, accent color, animated 5-bar waveform, elapsed / remaining time.
 - Horizontal track-change card with the cover flip animation.
 - Expand / collapse with a fade-through-black transition and per-pixel alpha edges.
-- Control page: previous / play-pause / next, and a settings gear.
+- Control page: previous / play-pause / next.
 - Options: track-change card, dark-background hairline, start with Windows.
 - Single instance; no duplicate islands.
 - Portable: no installer, no Start Menu, no background service.
@@ -45,11 +45,11 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 
 1. Download the latest `DynamicPlayer-*-win-x64.zip` from **Releases**, or use the [direct portable zip](dist/DynamicPlayer-v0.1.0-win-x64.zip).
 2. Extract it to a writable folder. Paths with spaces or Chinese characters are fine.
-3. Double-click `run.cmd`. The console is hidden and the island appears at the top of the primary screen.
+3. Double-click `DynamicPlayer.exe`. The island appears at the top of the primary screen.
 4. Right-click the **black / white waveform tray icon** → **Settings…** or **Exit**.
    - If Windows hides it, click the `^` chevron in the notification area.
    - In Windows 11, pin it via **Taskbar settings → Other system tray icons**.
-5. If the tray is unavailable (for example inside a restricted session), use `settings.cmd`, or click the gear at the top-right of the expanded island.
+5. If the tray is unavailable (for example inside a restricted session), use `settings.cmd`.
 
 ### Requirements
 
@@ -62,7 +62,8 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 - Left-click the island: expand / collapse.
 - Right-click the island: preview the track-change card.
 - Expanded page: previous / play-pause / next.
-- Gear (expanded page, top-right): settings.
+- Compact progress bar: display only (moves when the player exposes a duration).
+- Expanded progress bar: shows elapsed / remaining time; drag to seek when the player exposes a timeline and position control. Dragging sends continuous seek requests, then a final seek and a read-back check.
 - Tray: right-click for Settings / Exit; double-click to show/hide.
 
 ## Build from source
@@ -88,7 +89,7 @@ set WINMD=%WINDIR%\System32\WinMetadata
   /reference:"%WINMD%\Windows.Storage.winmd" ^
   prototype\WindowsFacade.cs
 
-%CSC% /nologo /target:exe /out:prototype\DynamicPlayer.exe ^
+%CSC% /nologo /target:winexe /out:prototype\DynamicPlayer.exe ^
   /reference:"%FW%\System.dll" ^
   /reference:"%FW%\System.Core.dll" ^
   /reference:"%FW%\System.Drawing.dll" ^
@@ -106,11 +107,12 @@ set WINMD=%WINDIR%\System32\WinMetadata
 ## Known limitations
 
 - This release is **portable**, not an installed app. Windows Settings → Apps will not list it; remove it by exiting and deleting the folder.
-- NetEase Cloud Music may expose no timeline through SMTC, so progress falls back to `--:--` / a placeholder there.
+- NetEase Cloud Music exposes no timeline through SMTC (start / end / position / minSeek / maxSeek are all zero, and position control is disabled). For that source the expanded page shows `--:--`, the compact bar uses an indeterminate animation, and seeking is disabled. The community workaround is BetterNCM + the InfLink-rs plugin, which publishes real progress to SMTC.
+- Some players advertise a timeline but ignore external seek requests (Apple Music for Windows appears to behave this way). The app logs a `Seek verify` read-back so this is visible in `prototype.log`; the player's own UI may still be the only way to seek there.
 - Browser sessions (Bilibili, Edge, etc.) expose cover, duration and progress.
 - Drag-to-move is not implemented yet.
 - Multi-monitor / per-monitor DPI is not fully handled.
-- The tray icon depends on Explorer; in restricted or non-interactive sessions it may not register. Use the settings gear or `settings.cmd`.
+- The tray icon depends on Explorer; in restricted or non-interactive sessions it may not register. Use `settings.cmd`.
 - Autostart writes a `DynamicPlayer.vbs` into the current user's Startup folder. If a policy also blocks that folder, the app shows a manual `shell:startup` instruction instead of the old Run-key error.
 - The full-screen click-catcher consumes the first click outside the expanded panel (it intentionally closes the panel).
 

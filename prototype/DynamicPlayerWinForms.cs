@@ -106,6 +106,7 @@ internal sealed class SmtcState
     public double PositionMs;
     public double DurationMs;
     public double Rate = 1.0;
+    public bool CanSeek;
     public string Error = "";
 }
 
@@ -193,16 +194,18 @@ internal static class SmtcService
                 GlobalSystemMediaTransportControlsSessionPlaybackInfo playback = session.GetPlaybackInfo();
                 state.Status = playback.PlaybackStatus.ToString();
                 state.Rate = playback.PlaybackRate ?? 1.0;
+                var controls = playback.Controls;
+                state.CanSeek = controls != null && controls.IsPlaybackPositionEnabled;
 
                 GlobalSystemMediaTransportControlsSessionTimelineProperties timeline =
                     session.GetTimelineProperties();
                 state.PositionMs = timeline.Position.TotalMilliseconds;
-                state.DurationMs = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
-
-                if (state.DurationMs < 0)
+                double durationMs = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
+                if (durationMs <= 0 && timeline.MaxSeekTime > timeline.MinSeekTime)
                 {
-                    state.DurationMs = 0;
+                    durationMs = (timeline.MaxSeekTime - timeline.MinSeekTime).TotalMilliseconds;
                 }
+                state.DurationMs = durationMs > 0 ? durationMs : 0;
                 if (state.Rate <= 0)
                 {
                     state.Rate = 1.0;
@@ -298,6 +301,28 @@ internal static class SmtcService
             return false;
         }
     }
+
+    public static bool Seek(double positionMs)
+    {
+        try
+        {
+            if (positionMs < 0)
+            {
+                positionMs = 0;
+            }
+            long ticks = (long)(positionMs * TimeSpan.TicksPerMillisecond);
+            lock (Sync)
+            {
+                GlobalSystemMediaTransportControlsSession session = Pick();
+                return session != null &&
+                       session.TryChangePlaybackPositionAsync(ticks).AsTask().Result;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }
 
 internal enum IslandView
@@ -367,32 +392,11 @@ internal sealed class IslandForm : Form
         public byte AlphaFormat;
     }
 
-    private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
     {
         public int X;
         public int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MSLLHOOKSTRUCT
-    {
-        public POINT pt;
-        public uint mouseData;
-        public uint flags;
-        public uint time;
-        public IntPtr dwExtraInfo;
     }
 
     private const int GWL_EXSTYLE = -20;
@@ -412,8 +416,6 @@ internal sealed class IslandForm : Form
     private readonly Font _cardTitleFont;
     private readonly Font _cardArtistFont;
     private readonly Font _timeFont;
-    private readonly Font _glyphFont;
-    private readonly Font _gearFont;
 
     private readonly Timer _pollTimer;
     private readonly Timer _uiTimer;
@@ -428,6 +430,7 @@ internal sealed class IslandForm : Form
     private ContextMenuStrip _trayMenu;
     private Icon _trayIcon;
     private bool _trayTipShown;
+    private bool _allowShow;
 
     private IslandView _view = IslandView.Idle;
     private bool _playing;
@@ -441,6 +444,12 @@ internal sealed class IslandForm : Form
     private double _basePositionMs;
     private double _baseT;
     private double _rate = 1.0;
+    private bool _seeking;
+    private bool _canSeek;
+    private double _seekPreviewMs;
+    private DateTime _seekHoldUntil = DateTime.MinValue;
+    private DateTime _lastDragSeekAt = DateTime.MinValue;
+    private double _pendingSeekTargetMs = -1;
 
     private Image _cover;
     private Image _oldCover;
@@ -477,8 +486,6 @@ internal sealed class IslandForm : Form
     private float _controlsAlpha = 1f;
     private DateTime _controlsFadeStart = DateTime.MinValue;
     private DateTime _marqueeStart = DateTime.UtcNow;
-    private LowLevelMouseProc _mouseProc;
-    private IntPtr _mouseHook = IntPtr.Zero;
     private ClickCatcher _clickCatcher;
     private readonly Timer _catcherTimer;
     private Bitmap _surface;
@@ -510,8 +517,6 @@ internal sealed class IslandForm : Form
         _cardTitleFont = new Font("Microsoft YaHei UI", 19f, FontStyle.Bold, GraphicsUnit.Pixel);
         _cardArtistFont = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel);
         _timeFont = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
-        _glyphFont = new Font("Segoe UI", 16f, FontStyle.Regular, GraphicsUnit.Pixel);
-        _gearFont = new Font("Segoe UI Symbol", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
 
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         Width = 72;
@@ -563,8 +568,6 @@ internal sealed class IslandForm : Form
         _catcherTimer.Interval = 300;
         _catcherTimer.Tick += CatcherTimerTick;
 
-        CreateTray();
-
         Poll();
     }
 
@@ -573,12 +576,23 @@ internal sealed class IslandForm : Form
         get { return true; }
     }
 
+    protected override void SetVisibleCore(bool value)
+    {
+        // Application.Run shows the form immediately, before the island has been sized.
+        // Keep it hidden until ShowTimerTick has applied the correct bounds.
+        if (value && !_allowShow)
+        {
+            base.SetVisibleCore(false);
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         ApplyNoActivate();
         SetTopmost();
-        ShowWindow(Handle, 4);
     }
 
     protected override void OnShown(EventArgs e)
@@ -601,7 +615,6 @@ internal sealed class IslandForm : Form
         _showTimer.Stop();
         _borderTimer.Stop();
         _catcherTimer.Stop();
-        UninstallOutsideHook();
         if (_clickCatcher != null)
         {
             _clickCatcher.Close();
@@ -640,8 +653,6 @@ internal sealed class IslandForm : Form
         _cardTitleFont.Dispose();
         _cardArtistFont.Dispose();
         _timeFont.Dispose();
-        _glyphFont.Dispose();
-        _gearFont.Dispose();
 
         base.OnFormClosing(e);
     }
@@ -797,9 +808,27 @@ internal sealed class IslandForm : Form
     private void ShowTimerTick(object sender, EventArgs e)
     {
         _showTimer.Stop();
+
+        // Create the tray icon once the message loop is running. Adding it from the
+        // constructor (before Application.Run) can silently fail on Windows 11.
+        if (_tray == null)
+        {
+            CreateTray();
+        }
+
+        // Create the handle while hidden, snap to the current view's size, then show.
+        // Otherwise the window would flash at Windows' 136x39 minimum tracking size.
+        IntPtr handle = Handle;
+        Size initial = SizeFor(_view);
+        _animating = false;
+        _transitionActive = false;
+        ApplyBounds(initial.Width, initial.Height);
+
+        _allowShow = true;
         Visible = true;
-        ShowWindow(Handle, 5);
+        ShowWindow(handle, 5);
         SetTopmost();
+
         _darkBackground = DetectDarkBackground();
         Invalidate();
         Log("Force show");
@@ -819,20 +848,6 @@ internal sealed class IslandForm : Form
         {
             _darkBackground = dark;
             Invalidate();
-        }
-    }
-
-    private void InstallOutsideHook()
-    {
-        if (_mouseHook != IntPtr.Zero)
-        {
-            return;
-        }
-        _mouseProc = MouseHookProc;
-        _mouseHook = SetWindowsHookEx(14, _mouseProc, IntPtr.Zero, 0);
-        if (_mouseHook == IntPtr.Zero)
-        {
-            Log("Mouse hook install failed: " + Marshal.GetLastWin32Error());
         }
     }
 
@@ -873,36 +888,6 @@ internal sealed class IslandForm : Form
         {
             _clickCatcher.Hide();
         }
-    }
-
-    private void UninstallOutsideHook()
-    {
-        if (_mouseHook != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
-            _mouseProc = null;
-        }
-    }
-
-    private IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && wParam == (IntPtr)0x0201)
-        {
-            MSLLHOOKSTRUCT data = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
-            Rectangle bounds = Bounds;
-            if (!bounds.Contains(data.pt.X, data.pt.Y) && IsHandleCreated)
-            {
-                try
-                {
-                    BeginInvoke(new Action(delegate { SetView(IslandView.Compact); }));
-                }
-                catch
-                {
-                }
-            }
-        }
-        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
     private int SampleStrip(int x, int y, int width, int height, ref int count)
@@ -1008,7 +993,6 @@ internal sealed class IslandForm : Form
         {
             _catcherTimer.Stop();
             HideClickCatcher();
-            UninstallOutsideHook();
         }
 
         Log("View -> " + view);
@@ -1180,11 +1164,30 @@ internal sealed class IslandForm : Form
             _source = state.Source;
             _durationMs = duration;
             _rate = rate;
-            _basePositionMs = position;
-            _baseT = _clock.Elapsed.TotalMilliseconds;
+            _canSeek = state.CanSeek;
+            if (changed)
+            {
+                _pendingSeekTargetMs = -1;
+            }
+            // Keep the optimistic position right after a seek; the player may not have
+            // applied it yet. Polling corrects it again once the hold expires.
+            if (changed || DateTime.UtcNow >= _seekHoldUntil)
+            {
+                if (_pendingSeekTargetMs >= 0 && !changed && DateTime.UtcNow >= _seekHoldUntil)
+                {
+                    Log("Seek verify target=" + (int)_pendingSeekTargetMs +
+                        " actual=" + (int)position + " ms | " + _source);
+                    _pendingSeekTargetMs = -1;
+                }
+                _basePositionMs = position;
+                _baseT = _clock.Elapsed.TotalMilliseconds;
+            }
 
             if (changed)
             {
+                Log("Track: " + title + " / " + artist + " | source=" + state.Source +
+                    " | dur=" + (int)duration + "ms | pos=" + (int)position +
+                    "ms | canSeek=" + state.CanSeek);
                 _marqueeStart = DateTime.UtcNow;
                 byte[] cover = SmtcService.GetCover();
                 if (cover != null && cover.Length > 0)
@@ -1245,6 +1248,12 @@ internal sealed class IslandForm : Form
         _iconAlpha = 255;
         _durationMs = 0;
         _basePositionMs = 0;
+        _seeking = false;
+        _canSeek = false;
+        _seekPreviewMs = 0;
+        _seekHoldUntil = DateTime.MinValue;
+        _lastDragSeekAt = DateTime.MinValue;
+        _pendingSeekTargetMs = -1;
         _inCard = false;
         _flipping = false;
         _cardTimer.Stop();
@@ -1549,6 +1558,31 @@ internal sealed class IslandForm : Form
         return position;
     }
 
+    private bool TryGetProgressBar(out Rectangle bounds)
+    {
+        // Only the expanded control page is interactive; the compact bar is display-only.
+        bounds = Rectangle.Empty;
+        if (_view != IslandView.Expanded)
+        {
+            return false;
+        }
+        int progressW = Width - 50 - 56;
+        if (progressW <= 0)
+        {
+            return false;
+        }
+        bounds = new Rectangle(50, 79 - 6, progressW, 14);
+        return true;
+    }
+
+    private double SeekPositionFromX(Rectangle bar, int x)
+    {
+        double ratio = (x - bar.X) / (double)Math.Max(1, bar.Width);
+        if (ratio < 0.0) ratio = 0.0;
+        if (ratio > 1.0) ratio = 1.0;
+        return ratio * _durationMs;
+    }
+
     private int HitButton(Point point)
     {
         if (_view != IslandView.Expanded)
@@ -1557,10 +1591,6 @@ internal sealed class IslandForm : Form
         }
         int center = Width / 2;
         int buttonY = 94;
-        if (new Rectangle(Width - 38, 6, 24, 24).Contains(point))
-        {
-            return 4;
-        }
         if (new Rectangle(center - 66, buttonY, 44, 44).Contains(point))
         {
             return 1;
@@ -1579,6 +1609,27 @@ internal sealed class IslandForm : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_seeking)
+        {
+            Rectangle bar;
+            if (TryGetProgressBar(out bar))
+            {
+                _seekPreviewMs = SeekPositionFromX(bar, e.X);
+                if (_canSeek &&
+                    (DateTime.UtcNow - _lastDragSeekAt).TotalMilliseconds >= 180)
+                {
+                    _lastDragSeekAt = DateTime.UtcNow;
+                    if (SmtcService.Seek(_seekPreviewMs))
+                    {
+                        _basePositionMs = _seekPreviewMs;
+                        _baseT = _clock.Elapsed.TotalMilliseconds;
+                        _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(600);
+                    }
+                }
+                Invalidate();
+            }
+            return;
+        }
         int hit = HitButton(e.Location);
         if (hit != _hoverButton)
         {
@@ -1592,6 +1643,26 @@ internal sealed class IslandForm : Form
         base.OnMouseDown(e);
         if (e.Button == MouseButtons.Left)
         {
+            Rectangle bar;
+            if (TryGetProgressBar(out bar) && bar.Contains(e.Location))
+            {
+                if (_durationMs > 0 && _canSeek)
+                {
+                    _seeking = true;
+                    _seekPreviewMs = SeekPositionFromX(bar, e.X);
+                    _pressedButton = 0;
+                    _lastDragSeekAt = DateTime.MinValue;
+                    Capture = true;
+                    Invalidate();
+                }
+                else
+                {
+                    // This player does not expose a timeline / position control:
+                    // keep the click from collapsing the page.
+                    _blockClick = true;
+                }
+                return;
+            }
             int hit = HitButton(e.Location);
             if (hit != 0)
             {
@@ -1633,15 +1704,38 @@ internal sealed class IslandForm : Form
             return;
         }
 
+        if (_seeking)
+        {
+            _seeking = false;
+            Capture = false;
+            Rectangle bar;
+            if (TryGetProgressBar(out bar))
+            {
+                double target = SeekPositionFromX(bar, e.X);
+                _seekPreviewMs = target;
+                if (SmtcService.Seek(target))
+                {
+                    _basePositionMs = target;
+                    _baseT = _clock.Elapsed.TotalMilliseconds;
+                    _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(600);
+                    _pendingSeekTargetMs = target;
+                    Log("Seek -> " + (int)target + " ms | " + _source);
+                }
+                else
+                {
+                    Log("Seek -> " + (int)target + " ms failed | " + _source);
+                }
+                _lastDragSeekAt = DateTime.MinValue;
+            }
+            Poll();
+            Invalidate();
+            return;
+        }
+
         if (_view == IslandView.Expanded)
         {
             int hit = HitButton(e.Location);
             _pressedButton = 0;
-            if (hit == 4)
-            {
-                ShowSettings();
-                return;
-            }
             if (hit == 2)
             {
                 SmtcService.Toggle();
@@ -1881,12 +1975,12 @@ internal sealed class IslandForm : Form
     {
         int w = Width;
         int h = Height;
-        DrawCover(g, new Rectangle(8, 4, 24, 24), 6, null);
+        DrawCover(g, new Rectangle(9, 5, 22, 22), 5.5f, null);
 
         int progressX = 40;
         int progressY = h / 2 - 1;
         int progressW = w - progressX - 8 - 20 - 8;
-        DrawProgress(g, progressX, progressY, progressW, 2);
+        DrawProgress(g, progressX, progressY, progressW, 2, false);
 
         DrawWave(g, new Rectangle(w - 28, h / 2 - 7, 20, 14));
     }
@@ -1894,50 +1988,66 @@ internal sealed class IslandForm : Form
     private void DrawExpanded(Graphics g)
     {
         int w = Width;
-        int h = Height;
 
-        DrawCover(g, new Rectangle(12, 12, 52, 52), 10, null);
-        bool hasTitle = !string.IsNullOrEmpty(_title);
-        bool hasArtist = !string.IsNullOrEmpty(_artist);
-        if (hasTitle && hasArtist)
-        {
-            DrawScrollingText(g, _title, _titleFont, Color.White,
-                new RectangleF(76, 17, w - 76 - 40, 18));
-            DrawScrollingText(g, _artist, _artistFont, Color.FromArgb(141, 140, 146),
-                new RectangleF(76, 41, w - 76 - 40, 18));
-        }
-        else if (hasTitle)
-        {
-            DrawScrollingText(g, _title, _titleFont, Color.White,
-                new RectangleF(76, 29, w - 76 - 40, 18));
-        }
-        else if (hasArtist)
-        {
-            DrawScrollingText(g, _artist, _artistFont, Color.FromArgb(141, 140, 146),
-                new RectangleF(76, 29, w - 76 - 40, 18));
-        }
-        DrawWave(g, new Rectangle(w - 32, 31, 20, 14));
+        int timeLeft = 20;
+        int progressX = 56;
+        int progressW = w - progressX - 56;
+        int progressRight = progressX + progressW;
+        int remainingX = progressRight + 7;
 
-        double position = CurrentPosition();
+        double position = _seeking ? _seekPreviewMs : CurrentPosition();
         double duration = _durationMs;
         string elapsed = "--:--";
-        string remaining = "";
+        string remaining = duration > 0 ? "" : "--:--";
         if (duration > 0)
         {
             elapsed = FormatTime(position);
             remaining = "-" + FormatTime(Math.Max(0, duration - position));
         }
 
+        float remainingWidth = 0f;
+        try
+        {
+            remainingWidth = g.MeasureString(remaining, _timeFont).Width;
+        }
+        catch
+        {
+        }
+        int waveLeft = remainingX + (int)Math.Round((remainingWidth - 20f) / 2f);
+        if (waveLeft < remainingX) waveLeft = remainingX;
+        if (waveLeft > w - 24) waveLeft = w - 24;
+        int titleX = 84;
+        int titleW = Math.Max(40, waveLeft - 4 - titleX);
+
+        DrawCover(g, new Rectangle(20, 12, 52, 52), 10, null);
+        bool hasTitle = !string.IsNullOrEmpty(_title);
+        bool hasArtist = !string.IsNullOrEmpty(_artist);
+        if (hasTitle && hasArtist)
+        {
+            DrawScrollingText(g, _title, _titleFont, Color.White,
+                new RectangleF(titleX, 19, titleW, 18));
+            DrawScrollingText(g, _artist, _artistFont, Color.FromArgb(141, 140, 146),
+                new RectangleF(titleX, 39, titleW, 18));
+        }
+        else if (hasTitle)
+        {
+            DrawScrollingText(g, _title, _titleFont, Color.White,
+                new RectangleF(titleX, 29, titleW, 18));
+        }
+        else if (hasArtist)
+        {
+            DrawScrollingText(g, _artist, _artistFont, Color.FromArgb(141, 140, 146),
+                new RectangleF(titleX, 29, titleW, 18));
+        }
+        // Center the waveform over the remaining-time label below it.
+        DrawWave(g, new Rectangle(waveLeft, 31, 20, 14));
+
         DrawText(g, elapsed, _timeFont, Color.FromArgb(141, 140, 146),
-            new RectangleF(12, 72, 34, 16), false);
-        DrawTextRight(g, remaining, _timeFont, Color.FromArgb(141, 140, 146),
-            new RectangleF(w - 50, 72, 38, 16));
+            new RectangleF(timeLeft, 72, 32, 16), false);
+        DrawText(g, remaining, _timeFont, Color.FromArgb(141, 140, 146),
+            new RectangleF(remainingX, 72, w - progressRight - 9, 16), false);
 
-        DrawProgress(g, 50, 79, w - 50 - 56, 2);
-
-        Rectangle gearRect = new Rectangle(w - 38, 6, 24, 24);
-        DrawButtonHover(g, gearRect, 4);
-        DrawGear(g, gearRect);
+        DrawProgress(g, progressX, 77, progressW, 6, true);
 
         int center = w / 2;
         int buttonY = 94;
@@ -2005,33 +2115,88 @@ internal sealed class IslandForm : Form
         }
     }
 
-    private void DrawProgress(Graphics g, int x, int y, int width, int height)
+    private void DrawProgress(Graphics g, int x, int y, int width, int height, bool rounded)
     {
         if (width <= 0)
         {
             return;
         }
-        using (SolidBrush track = new SolidBrush(Color.FromArgb(44, 44, 46)))
-        {
-            g.FillRectangle(track, x, y, width, height);
-        }
 
-        double ratio = 0.0;
-        if (_durationMs > 0)
+        RectangleF bounds = new RectangleF(x, y, width, height);
+        GraphicsPath trackPath = rounded && height >= 2
+            ? RoundedPath(bounds, height / 2.0f)
+            : null;
+        try
         {
-            ratio = CurrentPosition() / _durationMs;
-        }
-        else if (_playing)
-        {
-            ratio = 0.25;
-        }
-        if (ratio < 0) ratio = 0;
-        if (ratio > 1) ratio = 1;
+            using (SolidBrush track = new SolidBrush(Color.FromArgb(44, 44, 46)))
+            {
+                if (trackPath != null)
+                {
+                    g.FillPath(track, trackPath);
+                }
+                else
+                {
+                    g.FillRectangle(track, x, y, width, height);
+                }
+            }
 
-        int alpha = _durationMs > 0 ? 255 : 130;
-        using (SolidBrush fill = new SolidBrush(Color.FromArgb(alpha, 229, 229, 234)))
+            GraphicsState clipState = null;
+            if (trackPath != null)
+            {
+                clipState = g.Save();
+                g.SetClip(trackPath, CombineMode.Intersect);
+            }
+            try
+            {
+                if (_durationMs > 0)
+                {
+                    double position = _seeking ? _seekPreviewMs : CurrentPosition();
+                    double ratio = position / _durationMs;
+                    if (ratio < 0) ratio = 0;
+                    if (ratio > 1) ratio = 1;
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(255, 229, 229, 234)))
+                    {
+                        g.FillRectangle(fill, x, y, (int)Math.Round(width * ratio), height);
+                    }
+                    return;
+                }
+
+                if (!_playing)
+                {
+                    return;
+                }
+
+                // The player exposes no duration (for example NetEase Cloud Music): show an
+                // indeterminate low-alpha segment sliding back and forth.
+                double raw = (DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond) % 2.4 / 2.4;
+                double phase = raw < 0.5 ? raw * 2.0 : (1.0 - raw) * 2.0;
+                int segmentWidth = Math.Max(24, width / 4);
+                int travel = width + segmentWidth;
+                int segmentX = x + (int)(phase * travel) - segmentWidth;
+                int left = Math.Max(x, segmentX);
+                int right = Math.Min(x + width, segmentX + segmentWidth);
+                if (right > left)
+                {
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, 229, 229, 234)))
+                    {
+                        g.FillRectangle(fill, left, y, right - left, height);
+                    }
+                }
+            }
+            finally
+            {
+                if (clipState != null)
+                {
+                    g.Restore(clipState);
+                }
+            }
+        }
+        finally
         {
-            g.FillRectangle(fill, x, y, (int)Math.Round(width * ratio), height);
+            if (trackPath != null)
+            {
+                trackPath.Dispose();
+            }
         }
     }
 
@@ -2056,27 +2221,41 @@ internal sealed class IslandForm : Form
 
     private void DrawCover(Graphics g, Rectangle bounds, float radius, Image overrideImage)
     {
+        Image image = overrideImage;
+        if (image == null)
+        {
+            image = _cover;
+        }
+
         using (GraphicsPath path = RoundedPath(bounds, radius))
         {
-            GraphicsState state = g.Save();
-            g.SetClip(path, CombineMode.Intersect);
-
-            Image image = overrideImage;
-            if (image == null)
-            {
-                image = _cover;
-            }
-
             if (image != null)
             {
-                g.DrawImage(image, bounds);
+                // Fill the rounded path with a pre-scaled texture instead of clipping a
+                // DrawImage call. GDI+ clips are aliased; FillPath is anti-aliased, so
+                // the cover edges and corners stay smooth.
+                using (Bitmap scaled = new Bitmap(bounds.Width, bounds.Height,
+                    System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics scaledGraphics = Graphics.FromImage(scaled))
+                    {
+                        scaledGraphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        scaledGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        scaledGraphics.DrawImage(image, new Rectangle(0, 0, bounds.Width, bounds.Height));
+                    }
+                    using (TextureBrush brush = new TextureBrush(scaled, WrapMode.Clamp))
+                    {
+                        brush.TranslateTransform(bounds.X, bounds.Y);
+                        g.FillPath(brush, path);
+                    }
+                }
             }
             else
             {
                 using (LinearGradientBrush gradient = new LinearGradientBrush(
                     bounds, Color.FromArgb(91, 129, 204), Color.FromArgb(51, 79, 153), 45f))
                 {
-                    g.FillRectangle(gradient, bounds);
+                    g.FillPath(gradient, path);
                 }
                 using (SolidBrush glyph = new SolidBrush(Color.FromArgb(235, 255, 255, 255)))
                 using (Font font = new Font("Segoe UI", bounds.Height * 0.45f, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -2087,8 +2266,6 @@ internal sealed class IslandForm : Form
                     g.DrawString("73", font, glyph, new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height), format);
                 }
             }
-
-            g.Restore(state);
         }
     }
 
@@ -2183,22 +2360,6 @@ internal sealed class IslandForm : Form
         }
     }
 
-    private void DrawGear(Graphics g, Rectangle bounds)
-    {
-        int alpha = (int)(160 * _controlsAlpha);
-        if (alpha <= 0)
-        {
-            return;
-        }
-        using (SolidBrush brush = new SolidBrush(Color.FromArgb(alpha, 225, 225, 232)))
-        using (StringFormat format = new StringFormat())
-        {
-            format.Alignment = StringAlignment.Center;
-            format.LineAlignment = StringAlignment.Center;
-            g.DrawString("\u2699", _gearFont, brush, bounds, format);
-        }
-    }
-
     private void DrawPlayButton(Graphics g, Rectangle bounds)
     {
         float cx = bounds.X + bounds.Width / 2.0f;
@@ -2214,8 +2375,9 @@ internal sealed class IslandForm : Form
             new PointF(cx - 11, cy + 11)
         };
         using (SolidBrush brush = new SolidBrush(Color.FromArgb((int)(_iconAlpha * _controlsAlpha), 255, 255, 255)))
+        using (GraphicsPath path = RoundedTrianglePath(points, 2.2f))
         {
-            g.FillPolygon(brush, points);
+            g.FillPath(brush, path);
         }
         g.Restore(state);
     }
@@ -2569,13 +2731,13 @@ internal sealed class SettingsForm : Form
                 _suppress = true;
                 autoStart.Checked = !autoStart.Checked;
                 _suppress = false;
-                MessageBox.Show(this, "无法写入启动项。请把 run.cmd 的快捷方式手动放进启动文件夹（Win+R → shell:startup）。", "Dynamic Player",
+                MessageBox.Show(this, "无法写入启动项。请把 DynamicPlayer.exe 的快捷方式手动放进启动文件夹（Win+R → shell:startup）。", "Dynamic Player",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
 
         Label note = new Label();
-        note.Text = "设置保存在 HKCU\\Software\\DynamicPlayer。\r\n开机自启写入 Startup 文件夹（不写 Run 键）。\r\n托盘图标依赖 Explorer；找不到时用齿轮或 settings.cmd。";
+        note.Text = "设置保存在 HKCU\\Software\\DynamicPlayer。\r\n开机自启写入 Startup 文件夹（不写 Run 键）。\r\n托盘图标依赖 Explorer；找不到时用 settings.cmd。";
         note.AutoSize = false;
         note.Size = new Size(356, 58);
         note.Location = new Point(22, 202);
