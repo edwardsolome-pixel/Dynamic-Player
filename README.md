@@ -7,7 +7,7 @@
 <p align="center"><strong>A tiny Dynamic Island for Windows that follows your music.</strong></p>
 
 <p align="center">
-  <a href="../../releases/latest">Download</a> ·
+  <a href="dist/DynamicPlayer-v0.1.0-win-x64.zip">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#known-limitations">Known limitations</a>
@@ -22,7 +22,7 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 ## Features
 
 - Four states: Idle 72×24, Compact 200×32, Expanded 300×150, Track Change 236×270.
-- Album art, accent color, animated 5-bar waveform, elapsed / remaining time.
+- Album art, accent color, and a live 5-band waveform driven by WASAPI loopback (with a session-peak fallback and a smooth sink to flat when playback pauses), plus elapsed / remaining time.
 - Horizontal track-change card with the cover flip animation.
 - Expand / collapse with a fade-through-black transition and per-pixel alpha edges.
 - Control page: previous / play-pause / next.
@@ -43,7 +43,7 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 
 ## Quick start
 
-1. Download the latest `DynamicPlayer-*-win-x64.zip` from **Releases**, or use the [direct portable zip](dist/DynamicPlayer-v0.1.0-win-x64.zip).
+1. Download `DynamicPlayer-v0.1.0-win-x64.zip` from the [dist folder](dist/DynamicPlayer-v0.1.0-win-x64.zip).
 2. Extract it to a writable folder. Paths with spaces or Chinese characters are fine.
 3. Double-click `DynamicPlayer.exe`. The island appears at the top of the primary screen.
 4. Right-click the **black / white waveform tray icon** → **Settings…** or **Exit**.
@@ -56,6 +56,13 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 - Windows 10 / 11, x64.
 - .NET Framework 4.8 (included with current Windows 10/11).
 - WebView2 is **not** required for this WinForms release.
+
+### NetEase Cloud Music (optional)
+
+The waveform needs no plugin: it listens to the system output, so it works with NetEase Cloud Music as-is. NetEase's native SMTC still exposes no timeline, so the elapsed / remaining labels show `--:--` and seeking stays disabled until a timeline is supplied. The community workaround is **BetterNCM + InfLink-rs**. Dynamic Player does **not** bundle, install or modify NetEase; these are third-party tools that patch the client and may break after a NetEase update. Tested locally with BetterNCMII 1.3.4 and InfLink-rs 3.4.0.
+
+- BetterNCM: [github.com/std-microblock/BetterNCM](https://github.com/std-microblock/BetterNCM) (installer: [BetterNCM-Installer releases](https://github.com/std-microblock/BetterNCM-Installer/releases/latest))
+- InfLink-rs: [github.com/apoint123/InfLink-rs](https://github.com/apoint123/InfLink-rs) (install it from the BetterNCM plugin store, or drop the `.plugin` into the plugin folder)
 
 ### Controls
 
@@ -110,6 +117,7 @@ set WINMD=%WINDIR%\System32\WinMetadata
 - NetEase Cloud Music exposes no timeline through SMTC (start / end / position / minSeek / maxSeek are all zero, and position control is disabled). For that source the expanded page shows `--:--`, the compact bar uses an indeterminate animation, and seeking is disabled. The community workaround is BetterNCM + the InfLink-rs plugin, which publishes real progress to SMTC.
 - Some players advertise a timeline but ignore external seek requests (Apple Music for Windows appears to behave this way). The app logs a `Seek verify` read-back so this is visible in `prototype.log`; the player's own UI may still be the only way to seek there.
 - Browser sessions (Bilibili, Edge, etc.) expose cover, duration and progress.
+- The waveform spectrum is captured from the default output device, so other sounds playing at the same time (games, videos, notifications) also move it. If loopback cannot start (for example an exclusive-mode output), the app falls back to the player's session peak and then to a synthetic animation.
 - Drag-to-move is not implemented yet.
 - Multi-monitor / per-monitor DPI is not fully handled.
 - The tray icon depends on Explorer; in restricted or non-interactive sessions it may not register. Use `settings.cmd`.

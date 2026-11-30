@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Windows.Forms;
+using Thread = System.Threading.Thread;
 using Microsoft.Win32;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -325,6 +326,943 @@ internal static class SmtcService
     }
 }
 
+[ComImport]
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+internal class MMDeviceEnumeratorComObject
+{
+}
+
+[ComImport]
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMMDeviceEnumerator
+{
+    [PreserveSig]
+    int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+
+    [PreserveSig]
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
+}
+
+[ComImport]
+[Guid("D666063F-1587-4E43-81F1-B948E807363F")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMMDevice
+{
+    [PreserveSig]
+    int Activate(ref Guid iid, int classContext, IntPtr activationParams,
+        [MarshalAs(UnmanagedType.IUnknown)] out object instance);
+}
+
+[ComImport]
+[Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioClient
+{
+    [PreserveSig]
+    int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity,
+        IntPtr format, IntPtr audioSessionGuid);
+
+    [PreserveSig]
+    int GetBufferSize(out uint frames);
+
+    [PreserveSig]
+    int GetStreamLatency(out long latency);
+
+    [PreserveSig]
+    int GetCurrentPadding(out uint frames);
+
+    [PreserveSig]
+    int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closest);
+
+    [PreserveSig]
+    int GetMixFormat(out IntPtr format);
+
+    [PreserveSig]
+    int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+
+    [PreserveSig]
+    int Start();
+
+    [PreserveSig]
+    int Stop();
+
+    [PreserveSig]
+    int Reset();
+
+    [PreserveSig]
+    int SetEventHandle(IntPtr handle);
+
+    [PreserveSig]
+    int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+}
+
+[ComImport]
+[Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioCaptureClient
+{
+    [PreserveSig]
+    int GetBuffer(out IntPtr data, out uint frames, out uint flags,
+        out ulong devicePosition, out ulong qpcPosition);
+
+    [PreserveSig]
+    int ReleaseBuffer(uint frames);
+
+    [PreserveSig]
+    int GetNextPacketSize(out uint frames);
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 2)]
+internal struct WAVEFORMATEX
+{
+    public ushort wFormatTag;
+    public ushort nChannels;
+    public uint nSamplesPerSec;
+    public uint nAvgBytesPerSec;
+    public ushort nBlockAlign;
+    public ushort wBitsPerSample;
+    public ushort cbSize;
+}
+
+[StructLayout(LayoutKind.Sequential, Pack = 2)]
+internal struct WAVEFORMATEXTENSIBLE
+{
+    public WAVEFORMATEX Format;
+    public ushort wValidBitsPerSample;
+    public uint dwChannelMask;
+    public Guid SubFormat;
+}
+
+// Real-time peak level of the media app's audio session. WASAPI exposes a peak
+// meter on every session; querying it costs no audio capture and only a handful
+// of COM objects. The session is matched to the SMTC source by process name and
+// falls back to the loudest non-system session while the player is UWP-packaged.
+internal static class AudioSessionMeter
+{
+    private const int ERender = 0;
+    private const int EMultimedia = 1;
+    private const int ClsCtxInProcServer = 1;
+    private const double RescanSeconds = 30.0;
+    private const double RetrySeconds = 1.0;
+
+    private static IAudioMeterInformation _meter;
+    private static string _source = "";
+    private static DateTime _lastScan = DateTime.MinValue;
+    private static string _status = "";
+
+    public static string Status
+    {
+        get { return _status; }
+    }
+
+    public static void Prepare(string source)
+    {
+        if (string.IsNullOrEmpty(source))
+        {
+            Release();
+            return;
+        }
+
+        DateTime now = DateTime.UtcNow;
+        if (source == _source)
+        {
+            if (_meter != null && (now - _lastScan).TotalSeconds < RescanSeconds)
+            {
+                return;
+            }
+            if (_meter == null && (now - _lastScan).TotalSeconds < RetrySeconds)
+            {
+                return;
+            }
+        }
+
+        _source = source;
+        _lastScan = now;
+        Scan(source);
+    }
+
+    // Returns the linear peak (0..1) of the bound session, or -1 when no
+    // session is bound so the caller can fall back to its synthetic wave.
+    public static float Read()
+    {
+        IAudioMeterInformation meter = _meter;
+        if (meter == null)
+        {
+            return -1f;
+        }
+
+        try
+        {
+            float peak;
+            if (meter.GetPeakValue(out peak) < 0)
+            {
+                Lose();
+                return -1f;
+            }
+            if (float.IsNaN(peak) || float.IsInfinity(peak) || peak < 0f)
+            {
+                return 0f;
+            }
+            return peak > 1f ? 1f : peak;
+        }
+        catch
+        {
+            Lose();
+            return -1f;
+        }
+    }
+
+    public static void Release()
+    {
+        _meter = null;
+        _source = "";
+        _status = "";
+        _lastScan = DateTime.MinValue;
+    }
+
+    private static void Lose()
+    {
+        _meter = null;
+        _status = "session lost";
+        _lastScan = DateTime.MinValue;
+    }
+
+    private static void Scan(string source)
+    {
+        _meter = null;
+        try
+        {
+            IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+            IMMDevice device;
+            if (enumerator.GetDefaultAudioEndpoint(ERender, EMultimedia, out device) < 0 || device == null)
+            {
+                _status = "no output device";
+                return;
+            }
+
+            Guid iid = typeof(IAudioSessionManager2).GUID;
+            object managerObject;
+            if (device.Activate(ref iid, ClsCtxInProcServer, IntPtr.Zero, out managerObject) < 0 ||
+                managerObject == null)
+            {
+                _status = "no session manager";
+                return;
+            }
+
+            IAudioSessionManager2 manager = (IAudioSessionManager2)managerObject;
+            IAudioSessionEnumerator sessions;
+            if (manager.GetSessionEnumerator(out sessions) < 0 || sessions == null)
+            {
+                _status = "no session list";
+                return;
+            }
+
+            int count;
+            if (sessions.GetCount(out count) < 0)
+            {
+                _status = "no session count";
+                return;
+            }
+
+            int ownPid = Process.GetCurrentProcess().Id;
+            string lowerSource = source.ToLowerInvariant();
+            IAudioMeterInformation best = null;
+            string bestInfo = "";
+            int bestRank = -1;
+            float bestPeak = -1f;
+            int seen = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                IAudioSessionControl control;
+                if (sessions.GetSession(i, out control) < 0 || control == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    IAudioSessionControl2 control2 = control as IAudioSessionControl2;
+                    if (control2 == null || control2.IsSystemSoundsSession() == 0)
+                    {
+                        continue;
+                    }
+
+                    int pid;
+                    if (control2.GetProcessId(out pid) < 0 || pid <= 0 || pid == ownPid)
+                    {
+                        continue;
+                    }
+
+                    IAudioMeterInformation meter = control as IAudioMeterInformation;
+                    if (meter == null)
+                    {
+                        continue;
+                    }
+
+                    float peak;
+                    if (meter.GetPeakValue(out peak) < 0)
+                    {
+                        continue;
+                    }
+
+                    seen++;
+                    string processName = ProcessName(pid);
+                    bool exact = Matches(lowerSource, processName);
+                    int rank = exact ? 2 : (peak > 0.0005f ? 1 : 0);
+                    if (rank > bestRank || (rank == bestRank && peak > bestPeak))
+                    {
+                        bestRank = rank;
+                        bestPeak = peak;
+                        best = meter;
+                        bestInfo = processName + " pid=" + pid + (exact ? " (name)" : " (peak)");
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (best != null && bestRank > 0)
+            {
+                _meter = best;
+                _status = bestInfo;
+            }
+            else
+            {
+                _status = "no session for " + source + " (" + seen + " active)";
+            }
+        }
+        catch (Exception ex)
+        {
+            _status = "error: " + ex.GetType().Name;
+        }
+    }
+
+    private static string ProcessName(int pid)
+    {
+        try
+        {
+            using (Process process = Process.GetProcessById(pid))
+            {
+                return process.ProcessName.ToLowerInvariant();
+            }
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static bool Matches(string lowerSource, string lowerProcess)
+    {
+        if (lowerProcess.Length < 2)
+        {
+            return false;
+        }
+        return lowerSource == lowerProcess ||
+               lowerSource == lowerProcess + ".exe" ||
+               lowerSource.Contains(lowerProcess + ".exe");
+    }
+
+    [ComImport]
+    [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionManager2
+    {
+        [PreserveSig]
+        int GetAudioSessionControl(ref Guid audioSessionGuid, int streamFlags,
+            out IAudioSessionControl sessionControl);
+
+        [PreserveSig]
+        int GetSimpleAudioVolume(ref Guid audioSessionGuid, int streamFlags, out IntPtr audioVolume);
+
+        [PreserveSig]
+        int GetSessionEnumerator(out IAudioSessionEnumerator sessionEnum);
+    }
+
+    [ComImport]
+    [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionEnumerator
+    {
+        [PreserveSig]
+        int GetCount(out int sessionCount);
+
+        [PreserveSig]
+        int GetSession(int sessionCount, out IAudioSessionControl session);
+    }
+
+    [ComImport]
+    [Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl
+    {
+    }
+
+    [ComImport]
+    [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl2
+    {
+        [PreserveSig]
+        int GetState(out int state);
+
+        [PreserveSig]
+        int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string displayName);
+
+        [PreserveSig]
+        int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string displayName, ref Guid eventContext);
+
+        [PreserveSig]
+        int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string iconPath);
+
+        [PreserveSig]
+        int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string iconPath, ref Guid eventContext);
+
+        [PreserveSig]
+        int GetGroupingParam(out Guid groupingParam);
+
+        [PreserveSig]
+        int SetGroupingParam(ref Guid groupingParam, ref Guid eventContext);
+
+        [PreserveSig]
+        int RegisterAudioSessionNotification(IntPtr newNotifications);
+
+        [PreserveSig]
+        int UnregisterAudioSessionNotification(IntPtr newNotifications);
+
+        [PreserveSig]
+        int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string sessionIdentifier);
+
+        [PreserveSig]
+        int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string sessionInstanceIdentifier);
+
+        [PreserveSig]
+        int GetProcessId(out int processId);
+
+        [PreserveSig]
+        int IsSystemSoundsSession();
+
+        [PreserveSig]
+        int SetDuckingPreference(bool optOut);
+    }
+
+    [ComImport]
+    [Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioMeterInformation
+    {
+        [PreserveSig]
+        int GetPeakValue(out float peak);
+    }
+}
+
+// WASAPI loopback capture of the default output device, split into five bands
+// with biquad band-pass filters and a per-band envelope follower. No audio is
+// stored: each packet is filtered, sampled and released. The thread only runs
+// while SMTC reports playback, and the session peak meter stays as a fallback.
+internal static class AudioLoopbackMeter
+{
+    private const int BandCount = 5;
+    private static readonly object Sync = new object();
+    private static Session _session;
+    private static string _status = "";
+    private static int _lastFailureTick;
+
+    public static string Status
+    {
+        get { return _status; }
+    }
+
+    public static bool HasData
+    {
+        get
+        {
+            Session session = _session;
+            return session != null && session.HasData;
+        }
+    }
+
+    public static void EnsureStarted()
+    {
+        lock (Sync)
+        {
+            if (_session != null)
+            {
+                if (!_session.Finished && !_session.Stale)
+                {
+                    return;
+                }
+                bool failed = _session.Finished && !_session.HasData;
+                _session.Stop();
+                _session = null;
+                if (failed)
+                {
+                    _lastFailureTick = Environment.TickCount;
+                }
+            }
+
+            if (_lastFailureTick != 0 &&
+                unchecked(Environment.TickCount - _lastFailureTick) < 5000)
+            {
+                return;
+            }
+
+            _status = "";
+            _session = new Session();
+            _session.Begin();
+        }
+    }
+
+    public static void Stop()
+    {
+        Session session;
+        lock (Sync)
+        {
+            session = _session;
+            _session = null;
+            _lastFailureTick = 0;
+        }
+        if (session != null)
+        {
+            session.Stop();
+        }
+    }
+
+    public static bool Read(float[] bands)
+    {
+        Session session = _session;
+        return session != null && session.Read(bands);
+    }
+
+    internal static void Report(string status)
+    {
+        _status = status;
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int CoInitializeEx(IntPtr reserved, int coInit);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoUninitialize();
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pointer);
+
+    private sealed class Session
+    {
+        private static readonly double[] CenterHz = new double[] { 90, 300, 900, 2700, 7000 };
+        private const double BandQ = 1.0;
+
+        private readonly object _sync = new object();
+        private readonly float[] _bands = new float[BandCount];
+        private readonly double[] _env = new double[BandCount];
+        private readonly double[] _x1 = new double[BandCount];
+        private readonly double[] _x2 = new double[BandCount];
+        private readonly double[] _y1 = new double[BandCount];
+        private readonly double[] _y2 = new double[BandCount];
+        private readonly double[] _b0 = new double[BandCount];
+        private readonly double[] _b1 = new double[BandCount];
+        private readonly double[] _b2 = new double[BandCount];
+        private readonly double[] _a1 = new double[BandCount];
+        private readonly double[] _a2 = new double[BandCount];
+        private readonly double[] _attack = new double[BandCount];
+        private readonly double[] _release = new double[BandCount];
+
+        private volatile bool _run;
+        private volatile bool _hasData;
+        private volatile bool _finished;
+        private volatile int _lastPacketTick;
+        private Thread _thread;
+        private float[] _sampleBuffer;
+        private short[] _shortBuffer;
+        private int[] _intBuffer;
+
+        public bool HasData
+        {
+            get { return _hasData; }
+        }
+
+        public bool Finished
+        {
+            get { return _finished; }
+        }
+
+        public bool Stale
+        {
+            get
+            {
+                return _hasData &&
+                    unchecked(Environment.TickCount - _lastPacketTick) > 3000;
+            }
+        }
+
+        public void Begin()
+        {
+            _run = true;
+            _finished = false;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Name = "DynamicPlayer.Loopback";
+            _thread.Start();
+        }
+
+        public void Stop()
+        {
+            _run = false;
+        }
+
+        public bool Read(float[] bands)
+        {
+            if (!_hasData)
+            {
+                return false;
+            }
+            lock (_sync)
+            {
+                for (int i = 0; i < BandCount; i++)
+                {
+                    bands[i] = _bands[i];
+                }
+            }
+            return true;
+        }
+
+        private void Run()
+        {
+            int coHr = AudioLoopbackMeter.CoInitializeEx(IntPtr.Zero, 0);
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioClient client = null;
+            IAudioCaptureClient capture = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out device) < 0 || device == null)
+                {
+                    AudioLoopbackMeter.Report("failed (no output device)");
+                    return;
+                }
+
+                Guid clientIid = typeof(IAudioClient).GUID;
+                object clientObject;
+                if (device.Activate(ref clientIid, 1, IntPtr.Zero, out clientObject) < 0 ||
+                    clientObject == null)
+                {
+                    AudioLoopbackMeter.Report("failed (no audio client)");
+                    return;
+                }
+                client = (IAudioClient)clientObject;
+
+                IntPtr formatPtr;
+                if (client.GetMixFormat(out formatPtr) < 0 || formatPtr == IntPtr.Zero)
+                {
+                    AudioLoopbackMeter.Report("failed (no mix format)");
+                    return;
+                }
+
+                FormatInfo info;
+                int initHr;
+                try
+                {
+                    info = FormatInfo.Read(formatPtr);
+                    if (info == null)
+                    {
+                        AudioLoopbackMeter.Report("failed (unsupported format)");
+                        return;
+                    }
+                    ConfigureFilters(info.SampleRate);
+                    initHr = client.Initialize(0, 0x00020000, 2000000, 0, formatPtr, IntPtr.Zero);
+                }
+                finally
+                {
+                    AudioLoopbackMeter.CoTaskMemFree(formatPtr);
+                }
+
+                if (initHr < 0)
+                {
+                    AudioLoopbackMeter.Report("failed (initialize 0x" + initHr.ToString("X8") + ")");
+                    return;
+                }
+
+                Guid captureIid = typeof(IAudioCaptureClient).GUID;
+                object captureObject;
+                if (client.GetService(ref captureIid, out captureObject) < 0 || captureObject == null)
+                {
+                    AudioLoopbackMeter.Report("failed (no capture client)");
+                    return;
+                }
+                capture = (IAudioCaptureClient)captureObject;
+
+                if (client.Start() < 0)
+                {
+                    AudioLoopbackMeter.Report("failed (start)");
+                    return;
+                }
+
+                AudioLoopbackMeter.Report("loopback " + info.SampleRate + " Hz, " +
+                    info.Channels + " ch, " +
+                    (info.IsFloat ? "float32" : info.Bits + "-bit pcm"));
+
+                while (_run)
+                {
+                    uint packet;
+                    if (capture.GetNextPacketSize(out packet) < 0)
+                    {
+                        break;
+                    }
+                    if (packet == 0)
+                    {
+                        Thread.Sleep(10);
+                        continue;
+                    }
+
+                    while (packet > 0 && _run)
+                    {
+                        IntPtr data;
+                        uint frames;
+                        uint flags;
+                        ulong devicePosition;
+                        ulong qpcPosition;
+                        if (capture.GetBuffer(out data, out frames, out flags,
+                            out devicePosition, out qpcPosition) < 0)
+                        {
+                            packet = 0;
+                            break;
+                        }
+
+                        try
+                        {
+                            _lastPacketTick = Environment.TickCount;
+                            _hasData = true;
+                            if (frames > 0)
+                            {
+                                if ((flags & 0x2) != 0 || data == IntPtr.Zero)
+                                {
+                                    FeedSilence((int)frames * info.Channels);
+                                }
+                                else
+                                {
+                                    Feed(data, frames, info);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            capture.ReleaseBuffer(frames);
+                        }
+
+                        if (capture.GetNextPacketSize(out packet) < 0)
+                        {
+                            packet = 0;
+                            break;
+                        }
+                    }
+                }
+
+                client.Stop();
+            }
+            catch (Exception ex)
+            {
+                AudioLoopbackMeter.Report("failed (" + ex.GetType().Name + ")");
+            }
+            finally
+            {
+                _hasData = false;
+                _finished = true;
+                if (capture != null)
+                {
+                    try { Marshal.ReleaseComObject(capture); } catch { }
+                }
+                if (client != null)
+                {
+                    try { Marshal.ReleaseComObject(client); } catch { }
+                }
+                if (device != null)
+                {
+                    try { Marshal.ReleaseComObject(device); } catch { }
+                }
+                if (enumerator != null)
+                {
+                    try { Marshal.ReleaseComObject(enumerator); } catch { }
+                }
+                if (coHr >= 0)
+                {
+                    AudioLoopbackMeter.CoUninitialize();
+                }
+            }
+        }
+
+        private void ConfigureFilters(int sampleRate)
+        {
+            for (int i = 0; i < BandCount; i++)
+            {
+                double f0 = CenterHz[i];
+                if (f0 > sampleRate * 0.45)
+                {
+                    f0 = sampleRate * 0.45;
+                }
+                double w0 = 2.0 * Math.PI * f0 / sampleRate;
+                double alpha = Math.Sin(w0) / (2.0 * BandQ);
+                double a0 = 1.0 + alpha;
+                _b0[i] = alpha / a0;
+                _b1[i] = 0.0;
+                _b2[i] = -alpha / a0;
+                _a1[i] = -2.0 * Math.Cos(w0) / a0;
+                _a2[i] = (1.0 - alpha) / a0;
+                _attack[i] = 1.0 - Math.Exp(-1.0 / (0.008 * sampleRate));
+                _release[i] = 1.0 - Math.Exp(-1.0 / (0.080 * sampleRate));
+            }
+        }
+
+        private void Feed(IntPtr data, uint frames, FormatInfo info)
+        {
+            int channels = info.Channels;
+            int count = (int)frames * channels;
+            if (_sampleBuffer == null || _sampleBuffer.Length < count)
+            {
+                _sampleBuffer = new float[count];
+            }
+
+            if (info.IsFloat)
+            {
+                Marshal.Copy(data, _sampleBuffer, 0, count);
+            }
+            else if (info.Bits == 16)
+            {
+                if (_shortBuffer == null || _shortBuffer.Length < count)
+                {
+                    _shortBuffer = new short[count];
+                }
+                Marshal.Copy(data, _shortBuffer, 0, count);
+                for (int i = 0; i < count; i++)
+                {
+                    _sampleBuffer[i] = _shortBuffer[i] / 32768f;
+                }
+            }
+            else
+            {
+                if (_intBuffer == null || _intBuffer.Length < count)
+                {
+                    _intBuffer = new int[count];
+                }
+                Marshal.Copy(data, _intBuffer, 0, count);
+                for (int i = 0; i < count; i++)
+                {
+                    _sampleBuffer[i] = (float)(_intBuffer[i] / 2147483648.0);
+                }
+            }
+
+            int used = channels >= 2 ? 2 : 1;
+            for (int frame = 0; frame < frames; frame++)
+            {
+                int index = frame * channels;
+                float sample = _sampleBuffer[index];
+                if (used == 2)
+                {
+                    sample = (sample + _sampleBuffer[index + 1]) * 0.5f;
+                }
+                FeedSample(sample);
+            }
+
+            lock (_sync)
+            {
+                for (int i = 0; i < BandCount; i++)
+                {
+                    _bands[i] = (float)_env[i];
+                }
+            }
+        }
+
+        private void FeedSilence(int samples)
+        {
+            for (int i = 0; i < samples; i++)
+            {
+                FeedSample(0f);
+            }
+            lock (_sync)
+            {
+                for (int i = 0; i < BandCount; i++)
+                {
+                    _bands[i] = (float)_env[i];
+                }
+            }
+        }
+
+        private void FeedSample(float sample)
+        {
+            for (int i = 0; i < BandCount; i++)
+            {
+                double y = _b0[i] * sample + _b1[i] * _x1[i] + _b2[i] * _x2[i]
+                    - _a1[i] * _y1[i] - _a2[i] * _y2[i];
+                _x2[i] = _x1[i];
+                _x1[i] = sample;
+                _y2[i] = _y1[i];
+                _y1[i] = y;
+
+                double value = Math.Abs(y);
+                double env = _env[i];
+                env += (value - env) * (value > env ? _attack[i] : _release[i]);
+                _env[i] = env;
+            }
+        }
+    }
+
+    private sealed class FormatInfo
+    {
+        private static readonly Guid IeeeFloatSubFormat =
+            new Guid("00000003-0000-0010-8000-00AA00389B71");
+
+        public int Channels;
+        public int SampleRate;
+        public int Bits;
+        public bool IsFloat;
+
+        public static FormatInfo Read(IntPtr pointer)
+        {
+            WAVEFORMATEX wf = (WAVEFORMATEX)Marshal.PtrToStructure(pointer, typeof(WAVEFORMATEX));
+            int tag = wf.wFormatTag;
+            int bits = wf.wBitsPerSample;
+            bool isFloat = tag == 3;
+
+            if (tag == 0xFFFE && wf.cbSize >= 22)
+            {
+                WAVEFORMATEXTENSIBLE ext =
+                    (WAVEFORMATEXTENSIBLE)Marshal.PtrToStructure(pointer, typeof(WAVEFORMATEXTENSIBLE));
+                isFloat = ext.SubFormat == IeeeFloatSubFormat;
+                bits = ext.Format.wBitsPerSample;
+            }
+
+            if (wf.nChannels <= 0 || wf.nSamplesPerSec == 0)
+            {
+                return null;
+            }
+            if (isFloat && bits == 32)
+            {
+                return new FormatInfo
+                {
+                    Channels = wf.nChannels,
+                    SampleRate = (int)wf.nSamplesPerSec,
+                    Bits = 32,
+                    IsFloat = true
+                };
+            }
+            if (!isFloat && (bits == 16 || bits == 32))
+            {
+                return new FormatInfo
+                {
+                    Channels = wf.nChannels,
+                    SampleRate = (int)wf.nSamplesPerSec,
+                    Bits = bits,
+                    IsFloat = false
+                };
+            }
+            return null;
+        }
+    }
+}
+
 internal enum IslandView
 {
     Idle,
@@ -457,6 +1395,15 @@ internal sealed class IslandForm : Form
     private Color _waveColor = Color.FromArgb(77, 116, 195);
     private static readonly Color MonochromeWave = Color.FromArgb(222, 222, 228);
     private readonly float[] _levels = new float[5];
+    private readonly float[] _bands = new float[5];
+    private readonly float[] _bandPeak = new float[5];
+    private string _lastLoopStatus = "";
+    // Each band is normalized against its own slowly-decaying peak, then given a
+    // mild downward trim so quiet bands still move and peaks stay punchy. The
+    // session-peak fallback uses fixed weights and release speeds instead.
+    private static readonly float[] BandTrims = new float[] { 1.0f, 0.92f, 0.88f, 0.82f, 0.78f };
+    private static readonly float[] WaveWeights = new float[] { 1.0f, 0.55f, 0.85f, 0.45f, 0.72f };
+    private static readonly float[] WaveReleases = new float[] { 0.14f, 0.26f, 0.20f, 0.34f, 0.28f };
 
     private bool _animating;
     private DateTime _animStart;
@@ -618,6 +1565,8 @@ internal sealed class IslandForm : Form
         _showTimer.Stop();
         _borderTimer.Stop();
         _catcherTimer.Stop();
+        AudioSessionMeter.Release();
+        AudioLoopbackMeter.Stop();
         if (_clickCatcher != null)
         {
             _clickCatcher.Close();
@@ -1201,6 +2150,14 @@ internal sealed class IslandForm : Form
             _hasSession = true;
             bool wasPlaying = _playing;
             _playing = status == "Playing";
+            if (_playing)
+            {
+                AudioLoopbackMeter.EnsureStarted();
+            }
+            else if (wasPlaying)
+            {
+                AudioLoopbackMeter.Stop();
+            }
             if (_seenSession && wasPlaying != _playing)
             {
                 _iconAnimating = true;
@@ -1227,6 +2184,27 @@ internal sealed class IslandForm : Form
             _title = title;
             _artist = artist;
             _source = state.Source;
+            // The per-session meter is only a fallback: keep it unbound while the
+            // loopback spectrum has data (or while paused) to save its COM objects.
+            if (_playing && !AudioLoopbackMeter.HasData)
+            {
+                string meterStatus = AudioSessionMeter.Status;
+                AudioSessionMeter.Prepare(state.Source);
+                if (AudioSessionMeter.Status != meterStatus && AudioSessionMeter.Status.Length > 0)
+                {
+                    Log("Audio meter: " + AudioSessionMeter.Status);
+                }
+            }
+            else
+            {
+                AudioSessionMeter.Release();
+            }
+            string loopStatus = AudioLoopbackMeter.Status;
+            if (loopStatus.Length > 0 && loopStatus != _lastLoopStatus)
+            {
+                Log("Audio loopback: " + loopStatus);
+                _lastLoopStatus = loopStatus;
+            }
             _durationMs = duration;
             _rate = rate;
             _canSeek = state.CanSeek;
@@ -1322,6 +2300,8 @@ internal sealed class IslandForm : Form
         _inCard = false;
         _flipping = false;
         _cardTimer.Stop();
+        AudioSessionMeter.Release();
+        AudioLoopbackMeter.Stop();
         SetView(IslandView.Idle);
         Invalidate();
     }
@@ -1565,13 +2545,35 @@ internal sealed class IslandForm : Form
 
     private void WaveTimerTick(object sender, EventArgs e)
     {
+        bool waving = _view == IslandView.Compact || _view == IslandView.Expanded;
         if (!_playing)
         {
+            if (!waving)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    _levels[i] = 0.0f;
+                }
+                return;
+            }
+
+            // Let the bars sink after a pause instead of snapping to zero. The
+            // per-band auto-gain peaks decay too, so a later resume re-seeds.
+            bool changed = false;
             for (int i = 0; i < 5; i++)
             {
-                _levels[i] = 0.0f;
+                _bandPeak[i] *= 0.94f;
+                if (_levels[i] > 0.003f)
+                {
+                    _levels[i] *= 0.88f;
+                    if (_levels[i] < 0.003f)
+                    {
+                        _levels[i] = 0.0f;
+                    }
+                    changed = true;
+                }
             }
-            if (_view == IslandView.Compact || _view == IslandView.Expanded)
+            if (changed)
             {
                 Invalidate();
             }
@@ -1579,22 +2581,89 @@ internal sealed class IslandForm : Form
         }
 
         double t = _clock.Elapsed.TotalSeconds;
-        for (int i = 0; i < 5; i++)
+        if (AudioLoopbackMeter.Read(_bands))
         {
-            double phase = i * 0.9;
-            double level = 0.14
-                + 0.30 * Math.Abs(Math.Sin(2.0 * Math.PI * 0.55 * t + phase))
-                + 0.22 * Math.Abs(Math.Sin(2.0 * Math.PI * 1.35 * t + phase * 1.7))
-                + 0.14 * Math.Abs(Math.Sin(2.0 * Math.PI * 2.7 * t + i));
-            if (level < 0.10) level = 0.10;
-            if (level > 1.0) level = 1.0;
-            _levels[i] = _levels[i] + ((float)level - _levels[i]) * 0.25f;
+            for (int i = 0; i < 5; i++)
+            {
+                float env = _bands[i];
+                float peak = _bandPeak[i] * 0.978f;
+                if (env > peak)
+                {
+                    peak = env;
+                }
+                _bandPeak[i] = peak;
+
+                float value = 0f;
+                if (env > 0.004f && peak > 0.012f)
+                {
+                    value = (env / peak - 0.30f) / 0.70f;
+                    if (value < 0f) value = 0f;
+                    if (value > 1f) value = 1f;
+                    value = (float)Math.Pow(value, 1.15);
+                }
+
+                float target = value * BandTrims[i] * 0.98f;
+                float k = target > _levels[i] ? 0.80f : 0.50f;
+                _levels[i] = _levels[i] + (target - _levels[i]) * k;
+            }
+        }
+        else
+        {
+            float peak = AudioSessionMeter.Read();
+            if (peak >= 0f)
+            {
+                float amp = PeakToLevel(peak);
+                for (int i = 0; i < 5; i++)
+                {
+                    double wobble = 0.70 + 0.30 * Math.Abs(Math.Sin(
+                        2.0 * Math.PI * (0.65 + i * 0.22) * t + i * 1.37));
+                    float target = (float)(amp * WaveWeights[i] * wobble);
+                    if (target > 1f) target = 1f;
+                    float k = target > _levels[i] ? 0.72f : WaveReleases[i];
+                    _levels[i] = _levels[i] + (target - _levels[i]) * k;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    double phase = i * 0.9;
+                    double level = 0.14
+                        + 0.30 * Math.Abs(Math.Sin(2.0 * Math.PI * 0.55 * t + phase))
+                        + 0.22 * Math.Abs(Math.Sin(2.0 * Math.PI * 1.35 * t + phase * 1.7))
+                        + 0.14 * Math.Abs(Math.Sin(2.0 * Math.PI * 2.7 * t + i));
+                    if (level < 0.10) level = 0.10;
+                    if (level > 1.0) level = 1.0;
+                    _levels[i] = _levels[i] + ((float)level - _levels[i]) * 0.25f;
+                }
+            }
         }
 
-        if (_view == IslandView.Compact || _view == IslandView.Expanded)
+        if (waving)
         {
             Invalidate();
         }
+    }
+
+    // Map a linear peak to the visual range on a dB scale. The -30 dB floor and
+    // the contrast curve exaggerate the swing between quiet and loud passages.
+    private static float PeakToLevel(float peak)
+    {
+        if (peak <= 0.00001f)
+        {
+            return 0f;
+        }
+        double db = 20.0 * Math.Log10(peak);
+        double level = (db + 30.0) / 30.0;
+        if (level < 0.0)
+        {
+            level = 0.0;
+        }
+        if (level > 1.0)
+        {
+            level = 1.0;
+        }
+        return (float)(Math.Pow(level, 1.25) * 0.98);
     }
 
     private void ProgressTimerTick(object sender, EventArgs e)
@@ -2032,7 +3101,7 @@ internal sealed class IslandForm : Form
         float radius = GetRadius();
         using (GraphicsPath path = RoundedPath(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Math.Max(0f, radius - 0.5f)))
         {
-            int whiteAlpha = (int)Math.Round(82 * _darkMix);
+            int whiteAlpha = (int)Math.Round(60 * _darkMix);
             if (whiteAlpha > 0)
             {
                 using (Pen pen = new Pen(Color.FromArgb(whiteAlpha, 190, 196, 208), 1f))
@@ -2041,7 +3110,7 @@ internal sealed class IslandForm : Form
                 }
             }
         }
-        int innerAlpha = (int)Math.Round(26 * _darkMix);
+        int innerAlpha = (int)Math.Round(18 * _darkMix);
         if (innerAlpha > 0)
         {
             using (GraphicsPath inner = RoundedPath(new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), Math.Max(0f, radius - 1.5f)))

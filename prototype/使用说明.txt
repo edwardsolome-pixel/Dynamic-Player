@@ -6,8 +6,11 @@ Dynamic Player v0.1.0 便携版（不是安装包，没有开始菜单）
 3. 托盘图标在右下角通知区，Windows 可能把它折叠到 ^ 里；图标是黑底白波形。
    右键托盘图标 → 设置… 或 退出；双击托盘图标 → 显示/隐藏。
    紧凑态进度条只做显示；展开控制页会显示已播/剩余时间，并在播放器允许外部跳转时支持拖动。
-   网易云音乐不向 Windows 提供时长/进度（时间轴全为 0），进度条会显示不确定态，无法拖动；
-   可安装 BetterNCM + InfLink-rs 插件让它补齐 SMTC 时间轴。
+   网易云音乐原生不向 Windows 提供时长/进度（时间轴全为 0），但波形仍会随系统输出跳动；
+   想显示时间轴并拖动进度，需要自行安装社区插件（本程序不附带、不安装、不修改网易云）：
+   BetterNCM：https://github.com/std-microblock/BetterNCM
+   InfLink-rs：https://github.com/apoint123/InfLink-rs
+   插件会修改网易云本体，升级后可能失效，风险自负。
    Apple Music 能显示时间，但可能忽略外部跳转请求（日志里会记录 Seek verify 回读值）。
 4. 如果找不到托盘，直接双击 settings.cmd 打开设置。
    设置里的“开机自启”写入当前用户的 Startup 文件夹（DynamicPlayer.vbs），不写 Run 键；

@@ -20,6 +20,9 @@
 - On dark backgrounds the hairline is softer and a symmetric soft glow diffuses outward around the island; the dark-background sampler reads outside the glow so the halo cannot cause flicker.
 - The white halo is a very faint 4px falloff; the black halo spans 6px and fades to zero so it has no visible outer edge. Light backgrounds have no hairline; the halo/hairline crossfade over about 130ms when switching between light and dark (background detection runs every 400ms).
 - The play triangle corners are rounder (3.4px radius) and the glyph is nudged 3px right for optical centering; the three playback buttons remain centered with equal spacing.
+- The 5-bar waveform is now a real-time spectrum: WASAPI loopback captures the output mix (no NAudio and no extra DLL) and five biquad band-pass filters with per-band envelope followers drive the bars. Per-band auto-gain, a contrast curve, faster releases and a slight downward trim exaggerate the motion. The per-session peak meter remains as a fallback when loopback is unavailable and stays unbound while the spectrum works. Measured cost: about +1.2 MB private memory for loopback (+1.7 MB when the session fallback is bound).
+- Pausing lets the waveform sink to flat over about 1.5 s instead of disappearing; the auto-gain peaks reset during the fall.
+- The dark-background white hairline is fainter (outer alpha 82 → 60, inner 26 → 18) while the halo is unchanged.
 
 ## v0.1.0 — 2026-11-30
 
