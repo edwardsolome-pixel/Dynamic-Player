@@ -12,6 +12,8 @@ A tiny portable Dynamic Island for Windows that follows your music.
 
 - SMTC media monitoring with album art, title, artist and timeline.
 - Real-time 5-band waveform driven by the system audio (WASAPI loopback), with a session-peak fallback and a smooth sink to flat when playback pauses.
+- Stable track-change detection: seeking or dragging a video timeline no longer flips the card.
+- A black / white speaker placeholder for tracks without cover art, including a white no-cover waveform.
 - Four-state island: compact, expanded, idle and track-change card.
 - Horizontal cover flip and a fade-through-black expand/collapse transition.
 - Previous / play-pause / next controls.

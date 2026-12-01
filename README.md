@@ -23,6 +23,7 @@ This is the **C# WinForms** release. It is **portable**: there is **no installer
 
 - Four states: Idle 72×24, Compact 200×32, Expanded 300×150, Track Change 236×270.
 - Album art, accent color, and a live 5-band waveform driven by WASAPI loopback (with a session-peak fallback and a smooth sink to flat when playback pauses), plus elapsed / remaining time.
+- Tracks without cover art show a black tile with a white speaker glyph and a white waveform.
 - Horizontal track-change card with the cover flip animation.
 - Expand / collapse with a fade-through-black transition and per-pixel alpha edges.
 - Control page: previous / play-pause / next.

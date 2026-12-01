@@ -1375,6 +1375,10 @@ internal sealed class IslandForm : Form
     private bool _hasSession;
     private bool _seenSession;
     private string _trackKey = "";
+    private string _cardKey = "";
+    private string _pendingCardKey = "";
+    private DateTime _pendingCardSince = DateTime.MinValue;
+    private const double CardConfirmSeconds = 0.8;
     private string _title = "";
     private string _artist = "";
     private string _source = "";
@@ -1390,9 +1394,10 @@ internal sealed class IslandForm : Form
     private double _pendingSeekTargetMs = -1;
 
     private Image _cover;
+    private Image _coverPlaceholder;
     private Image _oldCover;
     private Color _accent = Color.FromArgb(91, 129, 204);
-    private Color _waveColor = Color.FromArgb(77, 116, 195);
+    private Color _waveColor = Color.White;
     private static readonly Color MonochromeWave = Color.FromArgb(222, 222, 228);
     private readonly float[] _levels = new float[5];
     private readonly float[] _bands = new float[5];
@@ -1467,6 +1472,7 @@ internal sealed class IslandForm : Form
         _cardTitleFont = new Font("Microsoft YaHei UI", 19f, FontStyle.Bold, GraphicsUnit.Pixel);
         _cardArtistFont = new Font("Microsoft YaHei UI", 13.5f, FontStyle.Regular, GraphicsUnit.Pixel);
         _timeFont = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
+        _coverPlaceholder = LoadCoverPlaceholder();
 
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         Width = 72;
@@ -1567,6 +1573,11 @@ internal sealed class IslandForm : Form
         _catcherTimer.Stop();
         AudioSessionMeter.Release();
         AudioLoopbackMeter.Stop();
+        if (_coverPlaceholder != null)
+        {
+            _coverPlaceholder.Dispose();
+            _coverPlaceholder = null;
+        }
         if (_clickCatcher != null)
         {
             _clickCatcher.Close();
@@ -2176,9 +2187,46 @@ internal sealed class IslandForm : Form
                 rate = 1.0;
             }
 
-            string key = title + "|" + artist + "|" + state.Album + "|" + ((int)duration).ToString();
+            // Track changes are decided by SMTC media metadata only. Duration and
+            // other timeline values move while seeking or buffering, so including
+            // them here made a seek look like a new track.
+            string key = title + "|" + artist + "|" + state.Album;
             bool changed = key != _trackKey;
             bool first = !_seenSession;
+
+            // The cover and log still follow the metadata immediately, but the
+            // card only fires after the new key survives one poll (0.8 s). This
+            // absorbs transient title/artist updates while a video is seeking.
+            bool cardReady = false;
+            if (first)
+            {
+                _cardKey = key;
+                _pendingCardKey = "";
+                _pendingCardSince = DateTime.MinValue;
+            }
+            else if (key != _cardKey)
+            {
+                if (key == _pendingCardKey)
+                {
+                    if ((DateTime.UtcNow - _pendingCardSince).TotalSeconds >= CardConfirmSeconds)
+                    {
+                        cardReady = true;
+                        _cardKey = key;
+                        _pendingCardKey = "";
+                        _pendingCardSince = DateTime.MinValue;
+                    }
+                }
+                else
+                {
+                    _pendingCardKey = key;
+                    _pendingCardSince = DateTime.UtcNow;
+                }
+            }
+            else
+            {
+                _pendingCardKey = "";
+                _pendingCardSince = DateTime.MinValue;
+            }
 
             _trackKey = key;
             _title = title;
@@ -2241,7 +2289,7 @@ internal sealed class IslandForm : Form
                 {
                     _cover = null;
                     _accent = Color.FromArgb(91, 129, 204);
-                    _waveColor = Color.FromArgb(77, 116, 195);
+                    _waveColor = Color.White;
                 }
                 Invalidate();
             }
@@ -2255,7 +2303,7 @@ internal sealed class IslandForm : Form
             {
                 DateTime now = DateTime.UtcNow;
                 bool cardAllowed = AppSettings.ShowTrackCard && _playing && (now - _lastCardAt).TotalSeconds >= 8.0;
-                if (changed && cardAllowed && !_inCard)
+                if (cardReady && cardAllowed && !_inCard)
                 {
                     ShowCard();
                 }
@@ -2283,6 +2331,9 @@ internal sealed class IslandForm : Form
         _hasSession = false;
         _seenSession = false;
         _trackKey = "";
+        _cardKey = "";
+        _pendingCardKey = "";
+        _pendingCardSince = DateTime.MinValue;
         _title = "";
         _artist = "";
         _playing = false;
@@ -2346,7 +2397,7 @@ internal sealed class IslandForm : Form
             Log("Cover error: " + ex.Message);
             _cover = null;
             _accent = Color.FromArgb(91, 129, 204);
-            _waveColor = Color.FromArgb(77, 116, 195);
+            _waveColor = Color.White;
         }
     }
 
@@ -3369,6 +3420,28 @@ internal sealed class IslandForm : Form
         }
     }
 
+    private static Image LoadCoverPlaceholder()
+    {
+        try
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream("DynamicPlayer.CoverPlaceholder.png"))
+            {
+                if (stream != null)
+                {
+                    using (Image image = Image.FromStream(stream))
+                    {
+                        return new Bitmap(image);
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
     private void DrawCover(Graphics g, Rectangle bounds, float radius, Image overrideImage)
     {
         Image image = overrideImage;
@@ -3402,18 +3475,24 @@ internal sealed class IslandForm : Form
             }
             else
             {
-                using (LinearGradientBrush gradient = new LinearGradientBrush(
-                    bounds, Color.FromArgb(91, 129, 204), Color.FromArgb(51, 79, 153), 45f))
+                using (SolidBrush background = new SolidBrush(Color.Black))
                 {
-                    g.FillPath(gradient, path);
+                    g.FillPath(background, path);
                 }
-                using (SolidBrush glyph = new SolidBrush(Color.FromArgb(235, 255, 255, 255)))
-                using (Font font = new Font("Segoe UI", bounds.Height * 0.45f, FontStyle.Regular, GraphicsUnit.Pixel))
-                using (StringFormat format = new StringFormat())
+                if (_coverPlaceholder != null)
                 {
-                    format.Alignment = StringAlignment.Center;
-                    format.LineAlignment = StringAlignment.Center;
-                    g.DrawString("73", font, glyph, new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height), format);
+                    float iconSize = Math.Min(bounds.Width, bounds.Height) * 0.62f;
+                    RectangleF iconBounds = new RectangleF(
+                        bounds.X + (bounds.Width - iconSize) / 2f,
+                        bounds.Y + (bounds.Height - iconSize) / 2f,
+                        iconSize, iconSize);
+                    InterpolationMode previousInterpolation = g.InterpolationMode;
+                    PixelOffsetMode previousOffset = g.PixelOffsetMode;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(_coverPlaceholder, iconBounds);
+                    g.InterpolationMode = previousInterpolation;
+                    g.PixelOffsetMode = previousOffset;
                 }
             }
         }

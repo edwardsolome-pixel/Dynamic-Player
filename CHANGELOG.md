@@ -22,6 +22,8 @@
 - The play triangle corners are rounder (3.4px radius) and the glyph is nudged 3px right for optical centering; the three playback buttons remain centered with equal spacing.
 - The 5-bar waveform is now a real-time spectrum: WASAPI loopback captures the output mix (no NAudio and no extra DLL) and five biquad band-pass filters with per-band envelope followers drive the bars. Per-band auto-gain, a contrast curve, faster releases and a slight downward trim exaggerate the motion. The per-session peak meter remains as a fallback when loopback is unavailable and stays unbound while the spectrum works. Measured cost: about +1.2 MB private memory for loopback (+1.7 MB when the session fallback is bound).
 - Pausing lets the waveform sink to flat over about 1.5 s instead of disappearing; the auto-gain peaks reset during the fall.
+- Track-change cards are now driven by stable SMTC media metadata only: duration and timeline updates while seeking, dragging or buffering no longer count as a new track, and a new metadata key must survive about 0.8 s before the card fires.
+- Tracks without cover art (or with an undecodable cover) show a pure black rounded cover tile with a white speaker glyph embedded in the executable; the no-cover waveform is white.
 - The dark-background white hairline is fainter (outer alpha 82 → 60, inner 26 → 18) while the halo is unchanged.
 
 ## v0.1.0 — 2026-11-30

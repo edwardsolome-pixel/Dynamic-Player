@@ -41,6 +41,7 @@ jobs:
             /reference:"%WINMD%\Windows.Foundation.winmd" ^
             /reference:"%WINMD%\Windows.Media.winmd" ^
             /reference:"%WINMD%\Windows.Storage.winmd" ^
+            /resource:assets\cover-placeholder.png,DynamicPlayer.CoverPlaceholder.png ^
             /win32icon:assets\app.ico ^
             prototype\DynamicPlayerWinForms.cs
           if errorlevel 1 exit /b 1

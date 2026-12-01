@@ -27,6 +27,7 @@ echo Building DynamicPlayer.exe...
   /reference:"%WINMD%\Windows.Foundation.winmd" ^
   /reference:"%WINMD%\Windows.Media.winmd" ^
   /reference:"%WINMD%\Windows.Storage.winmd" ^
+  /resource:"%DIR%..\assets\cover-placeholder.png",DynamicPlayer.CoverPlaceholder.png ^
   /win32icon:"%DIR%..\assets\app.ico" ^
   "%DIR%DynamicPlayerWinForms.cs"
 if errorlevel 1 goto fail
