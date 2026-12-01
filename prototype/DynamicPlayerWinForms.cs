@@ -1395,6 +1395,7 @@ internal sealed class IslandForm : Form
 
     private Image _cover;
     private Image _coverPlaceholder;
+    private bool _suppressCover;
     private Image _oldCover;
     private Color _accent = Color.FromArgb(91, 129, 204);
     private Color _waveColor = Color.White;
@@ -1482,7 +1483,7 @@ internal sealed class IslandForm : Form
         UpdateRegion();
 
         _pollTimer = new Timer();
-        _pollTimer.Interval = 1000;
+        _pollTimer.Interval = 500;
         _pollTimer.Tick += PollTimerTick;
         _pollTimer.Start();
 
@@ -1749,6 +1750,16 @@ internal sealed class IslandForm : Form
             _flipping = false;
             SetView(_cardReturnView);
         }
+        if (_view == IslandView.Compact)
+        {
+            Size target = SizeFor(IslandView.Compact);
+            bool headingToTarget = _animating &&
+                _targetW == target.Width && _targetH == target.Height;
+            if (!headingToTarget && (Width != target.Width || Height != target.Height))
+            {
+                StartSizeAnimation(target, IslandView.Compact);
+            }
+        }
         Invalidate();
         UpdateGlow();
     }
@@ -1945,7 +1956,9 @@ internal sealed class IslandForm : Form
             case IslandView.TrackChange:
                 return new Size(236, 270);
             default:
-                return new Size(200, 32);
+                return AppSettings.HideCompactProgress
+                    ? new Size(72, 32)
+                    : new Size(200, 32);
         }
     }
 
@@ -1957,7 +1970,6 @@ internal sealed class IslandForm : Form
         }
 
         IslandView oldView = _view;
-        float currentRadius = GetRadius();
         _view = view;
         _hoverButton = 0;
         _pressedButton = 0;
@@ -1975,15 +1987,7 @@ internal sealed class IslandForm : Form
 
         Log("View -> " + view);
 
-        Size target = SizeFor(view);
-        _fromW = Width;
-        _fromH = Height;
-        _targetW = target.Width;
-        _targetH = target.Height;
-        _fromRadius = currentRadius;
-        _toRadius = RadiusForView(view, target.Height);
-        _animStart = DateTime.UtcNow;
-        _animating = true;
+        StartSizeAnimation(SizeFor(view), view);
         _controlsAlpha = view == IslandView.Expanded ? 0f : 1f;
         _controlsFadeStart = _animStart.AddMilliseconds(280);
         if (view == IslandView.Expanded)
@@ -1996,6 +2000,18 @@ internal sealed class IslandForm : Form
         _transitionActive = oldView == IslandView.Expanded || oldView == IslandView.TrackChange;
         UpdateRegion();
         Invalidate();
+    }
+
+    private void StartSizeAnimation(Size target, IslandView view)
+    {
+        _fromW = Width;
+        _fromH = Height;
+        _targetW = target.Width;
+        _targetH = target.Height;
+        _fromRadius = GetRadius();
+        _toRadius = RadiusForView(view, target.Height);
+        _animStart = DateTime.UtcNow;
+        _animating = true;
     }
 
     private void UiTimerTick(object sender, EventArgs e)
@@ -2262,6 +2278,7 @@ internal sealed class IslandForm : Form
             }
             // Keep the optimistic position right after a seek; the player may not have
             // applied it yet. Polling corrects it again once the hold expires.
+            double nowMs = _clock.Elapsed.TotalMilliseconds;
             if (changed || DateTime.UtcNow >= _seekHoldUntil)
             {
                 if (_pendingSeekTargetMs >= 0 && !changed && DateTime.UtcNow >= _seekHoldUntil)
@@ -2270,8 +2287,30 @@ internal sealed class IslandForm : Form
                         " actual=" + (int)position + " ms | " + _source);
                     _pendingSeekTargetMs = -1;
                 }
-                _basePositionMs = position;
-                _baseT = _clock.Elapsed.TotalMilliseconds;
+
+                if (!changed && _playing)
+                {
+                    // Players such as NetEase publish the position in one-second
+                    // steps. Keep extrapolating from the current base and take only
+                    // part of the new sample's error, so the progress bar keeps
+                    // moving instead of jumping once per update.
+                    double extrapolated = _basePositionMs + (nowMs - _baseT) * _rate;
+                    double error = position - extrapolated;
+                    if (Math.Abs(error) > 2000.0)
+                    {
+                        _basePositionMs = position;
+                    }
+                    else
+                    {
+                        _basePositionMs = extrapolated + error * 0.25;
+                    }
+                    _baseT = nowMs;
+                }
+                else
+                {
+                    _basePositionMs = position;
+                    _baseT = nowMs;
+                }
             }
 
             if (changed)
@@ -2991,6 +3030,25 @@ internal sealed class IslandForm : Form
     {
         if (_animating)
         {
+            if (_transitionActive &&
+                _transitionFrom == IslandView.Expanded &&
+                _transitionTo == IslandView.Compact)
+            {
+                // Keep the corner radius proportional to the shrinking height
+                // while the island is still large, then blend to the capsule
+                // radius over the last 28 px. This makes it shrink directly as a
+                // rounded rectangle and turn into a capsule at the end, instead
+                // of becoming a large capsule first and then shrinking.
+                float height = Height;
+                if (height < 1f) height = 1f;
+                float proportional = 26f * (height / 150f);
+                float k = (60f - height) / 28f;
+                if (k < 0f) k = 0f;
+                if (k > 1f) k = 1f;
+                k = k * k * (3f - 2f * k);
+                return proportional + (16f - proportional) * k;
+            }
+
             double t = (DateTime.UtcNow - _animStart).TotalMilliseconds / 360.0;
             double eased = EaseInOutCubic(t);
             return _fromRadius + (_toRadius - _fromRadius) * (float)eased;
@@ -3076,28 +3134,50 @@ internal sealed class IslandForm : Form
                 g.FillPath(brush, path);
             }
 
-            if (_transitionActive && _animating)
+            // Collapsing from the control page: draw one cover that shrinks and
+            // moves in step with the window, instead of letting the large cover
+            // get clipped and then snapping to the small compact cover.
+            bool morphCover = _transitionActive && _animating &&
+                _transitionFrom == IslandView.Expanded &&
+                _transitionTo == IslandView.Compact;
+            if (morphCover)
             {
-                double p = (DateTime.UtcNow - _transitionStart).TotalMilliseconds / 360.0;
-                if (p < 0.0) p = 0.0;
-                if (p > 1.0) p = 1.0;
+                _suppressCover = true;
+            }
+            try
+            {
+                if (_transitionActive && _animating)
+                {
+                    double p = (DateTime.UtcNow - _transitionStart).TotalMilliseconds / 360.0;
+                    if (p < 0.0) p = 0.0;
+                    if (p > 1.0) p = 1.0;
 
-                if (p < 0.30)
-                {
-                    DrawViewContent(g, _transitionFrom);
-                    float fade = (float)Math.Min(1.0, p / 0.22);
-                    FillContentFade(g, fade);
+                    if (p < 0.30)
+                    {
+                        DrawViewContent(g, _transitionFrom);
+                        float fade = (float)Math.Min(1.0, p / 0.22);
+                        FillContentFade(g, fade);
+                    }
+                    else if (p > 0.70)
+                    {
+                        DrawViewContent(g, _transitionTo);
+                        float fade = (float)Math.Max(0.0, 1.0 - (p - 0.70) / 0.30);
+                        FillContentFade(g, fade);
+                    }
                 }
-                else if (p > 0.70)
+                else
                 {
-                    DrawViewContent(g, _transitionTo);
-                    float fade = (float)Math.Max(0.0, 1.0 - (p - 0.70) / 0.30);
-                    FillContentFade(g, fade);
+                    DrawViewContent(g, _view);
                 }
             }
-            else
+            finally
             {
-                DrawViewContent(g, _view);
+                _suppressCover = false;
+            }
+
+            if (morphCover)
+            {
+                DrawCollapseCover(g);
             }
 
             DrawHairline(g);
@@ -3119,6 +3199,23 @@ internal sealed class IslandForm : Form
         {
             DrawCard(g);
         }
+    }
+
+    private void DrawCollapseCover(Graphics g)
+    {
+        double t = (DateTime.UtcNow - _animStart).TotalMilliseconds / 360.0;
+        if (t < 0.0) t = 0.0;
+        if (t > 1.0) t = 1.0;
+        float eased = (float)EaseInOutCubic(t);
+        float x = 20f + (9f - 20f) * eased;
+        float y = 12f + (5f - 12f) * eased;
+        float size = 52f + (22f - 52f) * eased;
+        float radius = 10f + (5.5f - 10f) * eased;
+        DrawCover(g, new Rectangle(
+            (int)Math.Round(x),
+            (int)Math.Round(y),
+            (int)Math.Round(size),
+            (int)Math.Round(size)), radius, null);
     }
 
     private void FillContentFade(Graphics g, float fade)
@@ -3178,10 +3275,13 @@ internal sealed class IslandForm : Form
         int h = Height;
         DrawCover(g, new Rectangle(9, 5, 22, 22), 5.5f, null);
 
-        int progressX = 40;
-        int progressY = h / 2 - 1;
-        int progressW = w - progressX - 8 - 20 - 8;
-        DrawProgress(g, progressX, progressY, progressW, 2, false);
+        if (!AppSettings.HideCompactProgress)
+        {
+            int progressX = 40;
+            int progressY = h / 2 - 1;
+            int progressW = w - progressX - 8 - 20 - 8;
+            DrawProgress(g, progressX, progressY, progressW, 2, false);
+        }
 
         DrawWave(g, new Rectangle(w - 28, h / 2 - 7, 20, 14));
     }
@@ -3357,7 +3457,13 @@ internal sealed class IslandForm : Form
                     if (ratio > 1) ratio = 1;
                     using (SolidBrush fill = new SolidBrush(Color.FromArgb(255, 229, 229, 234)))
                     {
-                        g.FillRectangle(fill, x, y, (int)Math.Round(width * ratio), height);
+                        // Fractional width + anti-aliasing keeps the leading edge
+                        // moving smoothly instead of stepping one pixel at a time.
+                        float fillWidth = (float)(width * ratio);
+                        if (fillWidth > 0f)
+                        {
+                            g.FillRectangle(fill, x, y, fillWidth, height);
+                        }
                     }
                     return;
                 }
@@ -3444,6 +3550,11 @@ internal sealed class IslandForm : Form
 
     private void DrawCover(Graphics g, Rectangle bounds, float radius, Image overrideImage)
     {
+        if (_suppressCover)
+        {
+            return;
+        }
+
         Image image = overrideImage;
         if (image == null)
         {
@@ -3931,6 +4042,7 @@ internal static class AppSettings
 
     public static bool ShowTrackCard = true;
     public static bool ShowBorder = true;
+    public static bool HideCompactProgress = false;
 
     public static void Load()
     {
@@ -3940,6 +4052,7 @@ internal static class AppSettings
             {
                 ShowTrackCard = ReadInt(key, "TrackCard", 1) != 0;
                 ShowBorder = ReadInt(key, "Border", 1) != 0;
+                HideCompactProgress = ReadInt(key, "HideCompactProgress", 0) != 0;
             }
         }
         RepairAutoStart();
@@ -3951,6 +4064,7 @@ internal static class AppSettings
         {
             key.SetValue("TrackCard", ShowTrackCard ? 1 : 0, RegistryValueKind.DWord);
             key.SetValue("Border", ShowBorder ? 1 : 0, RegistryValueKind.DWord);
+            key.SetValue("HideCompactProgress", HideCompactProgress ? 1 : 0, RegistryValueKind.DWord);
         }
     }
 
@@ -4089,7 +4203,7 @@ internal sealed class SettingsForm : Form
         MinimizeBox = false;
         ShowIcon = false;
         ShowInTaskbar = true;
-        ClientSize = new Size(400, 330);
+        ClientSize = new Size(400, 370);
         BackColor = Color.FromArgb(16, 16, 18);
         ForeColor = Color.White;
         Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -4127,7 +4241,16 @@ internal sealed class SettingsForm : Form
             Apply();
         };
 
-        CheckBox autoStart = AddCheck("开机自启（隐藏控制台）", 154, AppSettings.IsAutoStart());
+        CheckBox compact = AddCheck("播放小条不显示进度条（只留封面和波形）", 154, AppSettings.HideCompactProgress);
+        compact.CheckedChanged += delegate
+        {
+            if (_suppress) return;
+            AppSettings.HideCompactProgress = compact.Checked;
+            AppSettings.Save();
+            Apply();
+        };
+
+        CheckBox autoStart = AddCheck("开机自启（隐藏控制台）", 186, AppSettings.IsAutoStart());
         autoStart.CheckedChanged += delegate
         {
             if (_suppress) return;
@@ -4149,7 +4272,7 @@ internal sealed class SettingsForm : Form
         note.Text = "设置保存在 HKCU\\Software\\DynamicPlayer。\r\n开机自启写入 Startup 文件夹（不写 Run 键）。\r\n托盘图标依赖 Explorer；找不到时用 settings.cmd。";
         note.AutoSize = false;
         note.Size = new Size(356, 58);
-        note.Location = new Point(22, 202);
+        note.Location = new Point(22, 228);
         note.ForeColor = Color.FromArgb(112, 112, 120);
         note.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular, GraphicsUnit.Pixel);
         Controls.Add(note);
@@ -4160,7 +4283,7 @@ internal sealed class SettingsForm : Form
         close.FlatAppearance.BorderColor = Color.FromArgb(91, 129, 204);
         close.BackColor = Color.FromArgb(34, 44, 64);
         close.ForeColor = Color.White;
-        close.Location = new Point(286, 282);
+        close.Location = new Point(286, 318);
         close.Size = new Size(92, 30);
         close.Click += delegate { Close(); };
         Controls.Add(close);

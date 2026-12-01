@@ -13,6 +13,7 @@ Dynamic Player v0.1.0 便携版（不是安装包，没有开始菜单）
    插件会修改网易云本体，升级后可能失效，风险自负。
    Apple Music 能显示时间，但可能忽略外部跳转请求（日志里会记录 Seek verify 回读值）。
 4. 如果找不到托盘，直接双击 settings.cmd 打开设置。
+   设置里可以勾选“播放小条不显示进度条”，播放中的小条会缩短为封面 + 波形。
    设置里的“开机自启”写入当前用户的 Startup 文件夹（DynamicPlayer.vbs），不写 Run 键；
    如果系统策略也不允许写 Startup，会提示你把 DynamicPlayer.exe 的快捷方式手动放进 shell:startup。
 5. Windows 11 想固定托盘：任务栏设置 → 其他系统托盘图标 → Dynamic Player → 打开。

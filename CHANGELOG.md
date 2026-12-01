@@ -24,6 +24,9 @@
 - Pausing lets the waveform sink to flat over about 1.5 s instead of disappearing; the auto-gain peaks reset during the fall.
 - Track-change cards are now driven by stable SMTC media metadata only: duration and timeline updates while seeking, dragging or buffering no longer count as a new track, and a new metadata key must survive about 0.8 s before the card fires.
 - Tracks without cover art (or with an undecodable cover) show a pure black rounded cover tile with a white speaker glyph embedded in the executable; the no-cover waveform is white.
+- Settings now include "播放小条不显示进度条": the playing compact pill shrinks to a 72 px cover + waveform and hides the progress bar. The expanded control page keeps its timeline.
+- Collapsing from the expanded control page now morphs the cover to the compact cover's size and position in sync with the window. The corner radius follows the shrinking height and only rounds into the capsule over the last 28 px, so the island shrinks directly instead of turning into an oversized capsule first.
+- SMTC is polled every 500 ms and position updates are eased between players' one-second samples, so the expanded progress bar moves continuously and play/pause state reacts faster.
 - The dark-background white hairline is fainter (outer alpha 82 → 60, inner 26 → 18) while the halo is unchanged.
 
 ## v0.1.0 — 2026-11-30
